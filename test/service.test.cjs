@@ -24,6 +24,8 @@ test('authenticated API, secrets, profiles, conflicts and static-only serving',a
   const request=(url,options={})=>fetch(base+url,options);
   assert.equal((await request('/api/status')).status,401);assert.equal((await request('/api/accounts')).status,401);assert.equal((await request('/api/updates')).status,401);assert.equal((await request('/api/update-health?job=unknown')).status,401);
   assert.equal((await request('/api/instances/main/log')).status,401);
+  assert.equal((await request('/api/autostart')).status,401);
+  assert.equal((await request('/api/autostart',{method:'POST'})).status,401);
   assert.equal((await request('/api/bot/start',{method:'POST'})).status,401);
   assert.equal((await request('/api/login',{method:'POST',headers:{Origin:'https://evil.example','Content-Type':'application/json'},body:JSON.stringify({password:'another-strong-test-password'})})).status,403);
   const hostileHost=await new Promise((resolve,reject)=>require('node:http').get(base+'/api/status',{headers:{Host:'evil.example'}},res=>{res.resume();resolve(res.statusCode);}).on('error',reject));
@@ -32,6 +34,8 @@ test('authenticated API, secrets, profiles, conflicts and static-only serving',a
   const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
   const api=async(url,body)=>{const res=await request(url,{headers,method:body===undefined?'GET':'POST',body:body===undefined?undefined:JSON.stringify(body)});return {status:res.status,data:await res.json()};};
   const initial=await api('/api/status');assert.equal(initial.status,200);assert.deepEqual(initial.data.instances,[]);assert.equal(initial.data.botRunning,false);const updates=await api('/api/updates');assert.equal(updates.data.portable,false);assert.equal((await api('/api/updates/install',{})).status,400);const accountView=await api('/api/accounts');assert.equal(accountView.status,200);assert.deepEqual(accountView.data.accounts,[]);
+  assert.deepEqual((await api('/api/autostart')).data,{instances:[],queue:null});
+  assert.equal((await api('/api/autostart',{instances:['unknown']})).status,400);
   assert.equal((await request('/service/server.cjs')).status,404);assert.equal((await request('/data/.env')).status,404);
   const index=await request('/');assert.equal(index.status,200);assert.match(await index.text(),/<title>ACBot/);
   const settings=await request('/settings/');assert.match(await settings.text(),/bridge.js/);

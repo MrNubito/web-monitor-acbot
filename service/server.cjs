@@ -13,13 +13,14 @@ const {createAccountHistory}=require('./account-history.cjs');
 const {createUpdater}=require('./updates.cjs');
 const {createTelemetryReader}=require('./telemetry.cjs');
 const {createMonitorLifecycle}=require('./monitor-lifecycle.cjs');
+const {createInstanceAutostart}=require('./instance-autostart.cjs');
 const {readNativeAccounts,accountView}=require('./native-account-stats.cjs');
 const webDir=path.resolve(__dirname,'../web');
 const defaults='DISCORD_TOKEN=\nLOG_FILES=\nAUTOCONTROL_INSTANCES=\nANDROID_APK_INSTANCES=[]\nANDROID_APK_ENABLED=false\nAPP_AUTOSTART_BOT=false\nAUTOCONTROL_ENABLED=false\nMOBILE_CONTROL_ENABLED=false\nMOBILE_CONTROL_HOST=127.0.0.1\nMOBILE_CONTROL_PORT=17942\n';
 if(!fs.existsSync(path.join(host.dataDir,'.env')))fs.writeFileSync(path.join(host.dataDir,'.env'),defaults,{mode:0o600});
 engine.ensureRuntimeFiles();
 const secretKey=key=>/token|password|secret|apiKey/i.test(key);
-function createServer({auth=createAuth(host.dataDir)}={}){
+function createServer({auth=createAuth(host.dataDir),autostart=createInstanceAutostart({engine})}={}){
   const profileSessions=new Map();
   const readLogIssues=createLogIssueReader(engine.listMobileLogFiles);
   const lifecycle=createMonitorLifecycle({file:path.join(host.dataDir,'monitor-state.json'),engine,log:text=>host.recordLog('info',text)});lifecycle.begin();
@@ -89,6 +90,13 @@ function createServer({auth=createAuth(host.dataDir)}={}){
         if(url.pathname==='/api/bot/start'&&req.method==='POST')return json(res,200,lifecycle.start());
         if(url.pathname==='/api/bot/restart'&&req.method==='POST')return json(res,200,await lifecycle.restart());
         if(url.pathname==='/api/bot/stop'&&req.method==='POST')return json(res,200,lifecycle.stop());
+        if(url.pathname==='/api/autostart'&&req.method==='GET')return json(res,200,autostart.status());
+        if(url.pathname==='/api/autostart'&&req.method==='POST'){
+          const input=await body(req);return json(res,202,autostart.start(input?.instances));
+        }
+        if(url.pathname==='/api/autostart/cancel'&&req.method==='POST'){
+          const input=await body(req);return json(res,200,autostart.cancel(input?.id));
+        }
         const settingsMatch=url.pathname.match(/^\/api\/instances\/([^/]+)\/settings$/);
         if(settingsMatch){const id=decodeURIComponent(settingsMatch[1]);
           if(req.method==='GET')return json(res,200,instanceSettings.view(engine.configFromEnv().autoControlInstances,id));
@@ -175,9 +183,9 @@ function createServer({auth=createAuth(host.dataDir)}={}){
       res.writeHead(200,{'Content-Type':types[path.extname(file)],'Cache-Control':'no-cache'});if(req.method==='HEAD')return res.end();fs.createReadStream(file).pipe(res);
     }catch(error){if(!res.headersSent)json(res,error.status||400,{error:error.message});else res.end();}
   });
-  server.on('close',()=>{lifecycle.close();video.stopAll();accountHistory.close();});
+  server.on('close',()=>{lifecycle.close();autostart.close();video.stopAll();accountHistory.close();});
   server.stopVideo=()=>video.stopAll();
-  server.stopLifecycle=()=>lifecycle.close();
+  server.stopLifecycle=()=>{lifecycle.close();autostart.close();};
   return server;
 }
 if(require.main===module){

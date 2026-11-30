@@ -1064,8 +1064,27 @@ function openMobileAutoClashExe(instance) {
     stdio: "ignore",
     windowsHide: false,
   });
+  child.once("error", (error) => sendLog("error", error.message));
   child.unref();
   return exePath;
+}
+
+async function inspectMobileAutoClash(instance) {
+  const exePath = resolveAutoClashExePath(instance);
+  if (!exePath || !fs.existsSync(exePath) || !fs.statSync(exePath).isFile()) {
+    throw new Error("The ACBot executable could not be found. Check the instance path.");
+  }
+  const output = await execFileText("powershell", [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+    path.join(runtimeDir(), "detect-autoclash-process.ps1"), "-ExePath", exePath, "-IncludeBackground",
+  ], { timeout: 15000 });
+  return JSON.parse(output.trim() || "[]");
+}
+
+function activateMobileAutoClash(exePath) {
+  return execFileText("powershell", [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", runtimeActivateAutoClashLaunchScriptPath(), "-ExePath", exePath,
+  ], { timeout: 90000 });
 }
 
 async function closeMobileAutoClashExe(instance) {
@@ -1255,7 +1274,7 @@ async function runMobileAction(config, instance, action) {
   }
   if (action === "openexe") {
     const exePath = openMobileAutoClashExe(instance);
-    const activationOutput = await execFileText("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", runtimeActivateAutoClashLaunchScriptPath(), "-ExePath", exePath], { timeout: 90000 });
+    const activationOutput = await activateMobileAutoClash(exePath);
     return `AutoClash opened: ${exePath}\n${activationOutput.trim()}`;
   }
   if (action === "closeexe") {
@@ -1618,4 +1637,4 @@ ipcMain.handle("window:maximize-toggle", () => {
 ipcMain.handle("window:close", () => mainWindow?.close());
 
 
-module.exports = { validateMonitorConfig:()=>require('../../monitor-config.cjs').validateMonitorConfig(configFromEnv()), ensureRuntimeFiles, configFromEnv, envFromConfig, writeEnv, startBot, stopBot, stopBotAndWait, mobileConfig, handleMobileRequest, getMobileInstancesStatus, mobileLogsConfig, listMobileLogFiles, mobileLogSummary, findMobileInstance, resolveAutoClashRootPath, resolveMobileLogFile, timestampMobileLogLines, listMobileProfiles, captureMobileAdbScreen, runMobileAction, runAndroidAutostart, startConfiguredAndroidInstances, stopAll: () => { androidAutostartShuttingDown = true; for (const controller of androidAutostartJobs.values()) controller.abort(); stopBot(); }, botRunning: () => Boolean(botProcess) };
+module.exports = { validateMonitorConfig:()=>require('../../monitor-config.cjs').validateMonitorConfig(configFromEnv()), ensureRuntimeFiles, configFromEnv, envFromConfig, writeEnv, startBot, stopBot, stopBotAndWait, mobileConfig, handleMobileRequest, getMobileInstancesStatus, mobileLogsConfig, listMobileLogFiles, mobileLogSummary, findMobileInstance, resolveAutoClashRootPath, resolveMobileLogFile, timestampMobileLogLines, listMobileProfiles, captureMobileAdbScreen, runMobileAction, inspectMobileAutoClash, activateMobileAutoClash, runAndroidAutostart, startConfiguredAndroidInstances, stopAll: () => { androidAutostartShuttingDown = true; for (const controller of androidAutostartJobs.values()) controller.abort(); stopBot(); }, botRunning: () => Boolean(botProcess) };

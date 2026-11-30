@@ -159,3 +159,7 @@ Instances cards include Edit instance. Display name, ACBot folder/executable, AD
 Open **Diagnostics** (under **More** on mobile) and choose an instance. Its ACBot log loads automatically. Select **Start live** to watch the same emulator alongside the log. Switching instances changes both panels. You can search, filter by severity, or pause log updates while the video continues.
 
 In **Live logs**, select **Issue history** to review warnings and errors from up to seven days of available ACBot logs. History shows up to 150 reports per severity for the selected source. Use **Refresh history** to read newly recorded entries.
+
+### AutoStart
+
+Open **AutoStart** (under **More** on mobile), choose individual instances or use **Select active**, then click **Start selected**. The PC agent opens them one at a time in the order shown and waits for each ACBot log to confirm startup. If confirmation fails, the queue shows the failed instance and the ones still pending. Use **Cancel queue** to stop the remaining starts while already running bots continue.
