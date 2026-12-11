@@ -174,25 +174,39 @@ dialog.upgrade-picker-dialog[open] { display: flex; flex-direction: column; }
   border-radius: 11px;
   background: linear-gradient(100deg, #2d1f3e, #1d1728 72%);
 }
-.upgrade-progress {
+.upgrade-entry:has(.upgrade-progress-track) { padding-bottom: 16px; }
+.upgrade-progress-track {
   position: absolute;
-  z-index: -1;
-  inset: 0;
+  inset: auto 11px 6px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #263e34;
+  box-shadow: inset 0 0 0 1px #446751;
+  pointer-events: none;
+}
+.upgrade-progress-track:has(.upgrade-progress[value="0"])::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 6px;
+  border-radius: 50%;
+  background: #a6ed8a;
+}
+.upgrade-progress {
+  display: block;
   width: 100%;
   height: 100%;
   border: 0;
   appearance: none;
   background: transparent;
-  pointer-events: none;
 }
 .upgrade-progress::-webkit-progress-bar { background: transparent; }
 .upgrade-progress::-webkit-progress-value {
-  background: linear-gradient(105deg, #263f39, #355e48);
-  box-shadow: inset 0 -2px #80cb9e;
+  background: linear-gradient(90deg, #57b86d, #a6ed8a);
 }
 .upgrade-progress::-moz-progress-bar {
-  background: linear-gradient(105deg, #263f39, #355e48);
-  box-shadow: inset 0 -2px #80cb9e;
+  background: linear-gradient(90deg, #57b86d, #a6ed8a);
 }
 .upgrade-entry-icon, .upgrade-scanner-icon { display: grid; place-items: center; border-radius: 9px; width: 35px; height: 35px; background: #442c5e; color: #dfb2ff; }
 .upgrade-entry-icon { width: 43px; height: 43px; overflow: hidden; }

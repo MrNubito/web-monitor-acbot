@@ -48,9 +48,9 @@ function renderUpgradeRow(row, index, now, failedThumbnails) {
   const timing = Number.isFinite(row.endsAt)
     ? ' data-ends-at="' + esc(row.endsAt) + '" data-precision="' + esc(row.precision) + '"' : '';
   const progress = Number.isFinite(row.trackedFrom) && row.endsAt > row.trackedFrom
-    ? '<progress class="upgrade-progress" max="100" value="' + observedPercent(row.trackedFrom, row.endsAt, now) +
+    ? '<span class="upgrade-progress-track"><progress class="upgrade-progress" max="100" value="' + observedPercent(row.trackedFrom, row.endsAt, now) +
       '" data-tracked-from="' + esc(row.trackedFrom) + '" data-end="' + esc(row.endsAt) +
-      '" aria-label="Progress since first recorded for ' + esc(name) + '"></progress>'
+      '" aria-label="Progress since first recorded for ' + esc(name) + '"></progress></span>'
     : '';
   const media = upgradeWikiMedia(row.name, row.kind);
   const image = media && !failedThumbnails.has(media.thumbnail)

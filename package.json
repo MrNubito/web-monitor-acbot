@@ -1,6 +1,6 @@
 {
   "name": "web-monitor-acbot",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "description": "Independent ACBot web dashboard and local PC agent",
   "engines": {
