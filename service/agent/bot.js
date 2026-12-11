@@ -307,6 +307,7 @@ function parseLogFiles(rawValue) {
     restartHandled: false,
     sleepingNotified: false,
     pausedReason: null,
+    maintenanceUntil: 0,
     goldBelowThresholdCount: 0,
     deviceOfflineReconnectCount: 0,
     lastGoldRestartAt: 0,
@@ -575,16 +576,28 @@ async function deleteAlertMessage(log, config) {
   }
 }
 
-function initializeLog(log) {
+function initializeLog(log, activePath) {
   log.lastActivity = Date.now();
-  log.activePath = findNewestMatchingFile(log.path);
+  log.activePath = activePath;
+  log.maintenanceUntil = 0;
 
-  if (log.activePath) {
-    log.position = fs.statSync(log.activePath).size;
-    log.existedBefore = true;
-  } else {
-    log.position = 0;
-    log.existedBefore = false;
+  const file = activePath ? fs.statSync(activePath) : null;
+  log.position = file?.size ?? 0;
+  log.existedBefore = Boolean(file);
+  if (!file?.size) return;
+
+  try {
+    const tail = { ...log, position: Math.max(0, file.size - 4096) };
+    const [lastLine] = readNewLines(tail, file.size, 1);
+    const maintenanceUntil = maintenanceDeadline(lastLine, Math.min(file.mtimeMs, log.lastActivity));
+    if (maintenanceUntil > log.lastActivity) {
+      log.maintenanceUntil = maintenanceUntil;
+      log.status = "paused";
+      log.pausedReason = "maintenance";
+      log.recentLines = [lastLine];
+    }
+  } catch (error) {
+    console.error("Could not check the log tail for a maintenance wait:", log.name, error.message);
   }
 }
 
@@ -614,6 +627,23 @@ function normalizeKey(value) {
 
 function lineContains(lines, pattern) {
   return lines.some((line) => pattern.test(line));
+}
+
+function maintenanceDeadline(line, loggedAt) {
+  if (!line) return 0;
+  if (/\[STARTUP\]\s*Maintenance break detected,\s*waiting\b/i.test(line)) {
+    return loggedAt + 10 * 60_000;
+  }
+
+  const duration = line.match(/\[MAINTENANCE\].*\bsleeping\s+((?:\d+\s*[hms]\b\s*)+)/i)?.[1];
+  if (!duration) return 0;
+
+  const secondsPerUnit = { h: 3600, m: 60, s: 1 };
+  let seconds = 0;
+  for (const [, amount, unit] of duration.matchAll(/(\d+)\s*([hms])/gi)) {
+    seconds += Number(amount) * secondsPerUnit[unit.toLowerCase()];
+  }
+  return seconds > 0 ? loggedAt + seconds * 1000 : 0;
 }
 
 function analyzeLogLines(lines) {
@@ -1297,7 +1327,7 @@ function buildStatusEmbed(log, config) {
   const statusText = isStalled
     ? "Stopped / no new lines"
     : isPaused
-      ? "Waiting / humanized break"
+      ? (log.pausedReason === "maintenance" ? "Waiting / game maintenance" : "Waiting / humanized break")
       : isFinished
         ? "Finished normally"
         : "Working";
@@ -1500,25 +1530,26 @@ async function checkLog(log, config) {
   log.existedBefore = true;
 
   if (log.activePath !== newestPath) {
-    log.activePath = newestPath;
-    log.position = fs.statSync(newestPath).size;
     log.recentLines = [];
-    log.lastActivity = Date.now();
     log.status = "active";
     log.alertedStalled = false;
     log.restartHandled = false;
     log.sleepingNotified = false;
     log.pausedReason = null;
+    initializeLog(log, newestPath);
     await deleteAlertMessage(log, config);
     await updateChannelName(log, config);
     await upsertStatusEmbed(log, config);
     return;
   }
 
-  const currentSize = fs.statSync(log.activePath).size;
+  const file = fs.statSync(log.activePath);
+  const currentSize = file.size;
 
   if (currentSize < log.position) {
     log.position = 0;
+    log.maintenanceUntil = 0;
+    if (log.pausedReason === "maintenance") log.pausedReason = null;
     await sendLogEvent(log, config, `\`${log.name}\` appears to have restarted or rotated.`);
   }
 
@@ -1529,12 +1560,31 @@ async function checkLog(log, config) {
     const wasFinished = log.status === "finished";
     const pauseReason = analyzeLogLines(lines);
     log.position = currentSize;
+    if (lines.length === 0 && log.maintenanceUntil) return;
     log.recentLines.push(...lines);
     log.recentLines = log.recentLines.slice(-config.maxStoredLines);
     if (config.liveLogEnabled && lines.length > 0) {
       log.livePendingLines.push(...lines);
       log.livePendingLines = log.livePendingLines.slice(-200);
     }
+    const now = Date.now();
+    log.maintenanceUntil = maintenanceDeadline(lines.at(-1), Math.min(file.mtimeMs, now));
+    if (log.maintenanceUntil > now) {
+      const wasMaintenance = wasPaused && log.pausedReason === "maintenance";
+      log.lastActivity = now;
+      log.status = "paused";
+      log.pausedReason = "maintenance";
+      log.alertedStalled = false;
+      log.restartHandled = false;
+      log.sleepingNotified = false;
+      if (!wasMaintenance) {
+        await deleteAlertMessage(log, config);
+        await updateChannelName(log, config);
+        await upsertStatusEmbed(log, config);
+      }
+      return;
+    }
+
     await handleAdbScreencapRecovery(log, config, lines);
     await handleDeviceOfflineReconnect(log, config, lines);
     await handleClashRestartTriggers(log, config, lines);
@@ -1582,8 +1632,10 @@ async function checkLog(log, config) {
     return;
   }
 
-  const secondsWithoutActivity = Math.floor((Date.now() - log.lastActivity) / 1000);
-  if (secondsWithoutActivity >= config.stalledAfterSeconds && !log.alertedStalled) {
+  const now = Date.now();
+  const stalledSince = Math.max(log.lastActivity, log.maintenanceUntil);
+  if (now - stalledSince >= config.stalledAfterSeconds * 1000 && !log.alertedStalled) {
+    const secondsWithoutActivity = Math.floor((now - log.lastActivity) / 1000);
     const pauseReason = log.pausedReason || recentPauseReason(log);
     if (pauseReason === "humanized-break") {
       log.alertedStalled = true;
@@ -3269,7 +3321,7 @@ async function main() {
   gatewayControl.send = (channelId, message, allowedMentions) => sendDiscordMessage(token, channelId, message, allowedMentions);
   startControlGateway(gatewayControl).catch((error) => console.error("[control]", error.message));
 
-  logs.forEach(initializeLog);
+  logs.forEach((log) => initializeLog(log, findNewestMatchingFile(log.path)));
 
   cleanupScreenshots();
   setInterval(() => cleanupScreenshots(), 30 * 60 * 1000);

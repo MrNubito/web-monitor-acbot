@@ -14,6 +14,7 @@ const {createUpdater}=require('./updates.cjs');
 const {createTelemetryReader}=require('./telemetry.cjs');
 const {createMonitorLifecycle}=require('./monitor-lifecycle.cjs');
 const {createInstanceAutostart}=require('./instance-autostart.cjs');
+const {createUpgradeTimers}=require('./upgrade-timers.cjs');
 const {readNativeAccounts,accountView}=require('./native-account-stats.cjs');
 const webDir=path.resolve(__dirname,'../web');
 const defaults='DISCORD_TOKEN=\nLOG_FILES=\nAUTOCONTROL_INSTANCES=\nANDROID_APK_INSTANCES=[]\nANDROID_APK_ENABLED=false\nAPP_AUTOSTART_BOT=false\nAUTOCONTROL_ENABLED=false\nMOBILE_CONTROL_ENABLED=false\nMOBILE_CONTROL_HOST=127.0.0.1\nMOBILE_CONTROL_PORT=17942\n';
@@ -23,6 +24,7 @@ const secretKey=key=>/token|password|secret|apiKey/i.test(key);
 function createServer({auth=createAuth(host.dataDir),autostart=createInstanceAutostart({engine})}={}){
   const profileSessions=new Map();
   const readLogIssues=createLogIssueReader(engine.listMobileLogFiles);
+  const upgrades=createUpgradeTimers({engine,dataDir:host.dataDir});upgrades.start();
   const lifecycle=createMonitorLifecycle({file:path.join(host.dataDir,'monitor-state.json'),engine,log:text=>host.recordLog('info',text)});lifecycle.begin();
   const configRevision=()=>crypto.createHash('sha256').update(fs.readFileSync(path.join(host.dataDir,'.env'))).digest('hex');
   async function launcherRequest(route,payload){let state;try{state=JSON.parse(fs.readFileSync(path.join(host.dataDir,'launcher-state.json'),'utf8'));}catch{throw Error('Open ACBot Web Monitor.exe to enable Windows recovery controls.');}const response=await fetch('http://127.0.0.1:'+state.controlPort+route,{method:payload?'POST':'GET',headers:{'X-Setup-Token':state.token,'Content-Type':'application/json'},body:payload?JSON.stringify(payload):undefined,signal:AbortSignal.timeout(15000)});const result=await response.json();if(!response.ok)throw Error(result.error||'Launcher request failed.');return result;}
@@ -74,6 +76,7 @@ function createServer({auth=createAuth(host.dataDir),autostart=createInstanceAut
         if(url.pathname==='/api/password'&&req.method==='POST'){const {currentPassword,newPassword}=await body(req);if(typeof newPassword!=='string'||newPassword.length<12||newPassword.length>256)throw Error('Use a password or phrase with 12 to 256 characters.');auth.login(currentPassword,req.socket.remoteAddress);auth.setPassword(newPassword);return json(res,200,auth.login(newPassword,req.socket.remoteAddress));}
         if(url.pathname==='/api/logout'&&req.method==='POST'){auth.logout(token);return json(res,200,{ok:true});}
         if(url.pathname==='/api/accounts'&&req.method==='GET')return json(res,200,accountView({engine,history:accountHistory,instance:url.searchParams.get('instance')||undefined,range:['today','week','all'].includes(url.searchParams.get('range'))?url.searchParams.get('range'):'today',profile:url.searchParams.get('profile')||undefined,source:url.searchParams.get('source')==='legacy'?'legacy':'auto'}));
+        if(url.pathname==='/api/upgrade-observations'&&req.method==='GET')return json(res,200,upgrades.status({instance:url.searchParams.get('instance'),profile:url.searchParams.get('profile')}));
         if(url.pathname==='/api/telemetry'&&req.method==='GET')return json(res,200,await telemetry());
         if(url.pathname==='/api/status'&&req.method==='GET'){
           const config=engine.mobileConfig();
@@ -100,7 +103,7 @@ function createServer({auth=createAuth(host.dataDir),autostart=createInstanceAut
         const settingsMatch=url.pathname.match(/^\/api\/instances\/([^/]+)\/settings$/);
         if(settingsMatch){const id=decodeURIComponent(settingsMatch[1]);
           if(req.method==='GET')return json(res,200,instanceSettings.view(engine.configFromEnv().autoControlInstances,id));
-          if(req.method==='POST'){const input=await body(req),config=engine.configFromEnv(),updated=instanceSettings.update(config.autoControlInstances,id,input);engine.writeEnv({...config,autoControlInstances:updated});return json(res,200,{...instanceSettings.view(updated,id),restartRequired:engine.botRunning()});}
+          if(req.method==='POST'){const input=await body(req),config=engine.configFromEnv(),updated=instanceSettings.update(config.autoControlInstances,id,input);engine.writeEnv({...config,autoControlInstances:updated});upgrades.enableExports();return json(res,200,{...instanceSettings.view(updated,id),restartRequired:engine.botRunning()});}
         }
         if(url.pathname==='/api/config'){
           if(req.method==='GET')return json(res,200,publicConfig());
@@ -111,7 +114,7 @@ function createServer({auth=createAuth(host.dataDir),autostart=createInstanceAut
             if(next.logs&&!Array.isArray(next.logs))throw Error('Logs must be a list.');
             for(const item of next.logs||[])for(const value of Object.values(item))if(/[\r\n]/.test(String(value)))throw Error('Log settings must not contain line breaks.');
             for(const key of Object.keys(previous))if(secretKey(key)&&!next[key])next[key]=previous[key];
-            engine.writeEnv({...previous,...next});return json(res,200,{...publicConfig(),...lifecycle.changed()});
+            engine.writeEnv({...previous,...next});upgrades.enableExports();return json(res,200,{...publicConfig(),...lifecycle.changed()});
           }
         }
         if(url.pathname==='/api/log-issues'&&req.method==='GET'){
@@ -183,9 +186,9 @@ function createServer({auth=createAuth(host.dataDir),autostart=createInstanceAut
       res.writeHead(200,{'Content-Type':types[path.extname(file)],'Cache-Control':'no-cache'});if(req.method==='HEAD')return res.end();fs.createReadStream(file).pipe(res);
     }catch(error){if(!res.headersSent)json(res,error.status||400,{error:error.message});else res.end();}
   });
-  server.on('close',()=>{lifecycle.close();autostart.close();video.stopAll();accountHistory.close();});
+  server.on('close',()=>{upgrades.close();lifecycle.close();autostart.close();video.stopAll();accountHistory.close();});
   server.stopVideo=()=>video.stopAll();
-  server.stopLifecycle=()=>{lifecycle.close();autostart.close();};
+  server.stopLifecycle=()=>{upgrades.close();lifecycle.close();autostart.close();};
   return server;
 }
 if(require.main===module){

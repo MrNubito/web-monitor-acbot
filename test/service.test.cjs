@@ -7,6 +7,7 @@ const {createAuth}=require('../service/auth.cjs');
 const {createServer}=require('../service/server.cjs');
 const engine=require('../service/agent/app/main');
 const {readStats}=require('../service/stats.cjs');
+const {createUpgradeTimers}=require('../service/upgrade-timers.cjs');
 let server;
 after(async()=>{if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}engine.stopAll();const target=path.resolve(temp);assert.ok(target.startsWith(path.resolve(os.tmpdir())+path.sep));fs.rmSync(target,{recursive:true,force:true});});
 test('password hashes, rate limits, expiry and logout',()=>{
@@ -18,6 +19,32 @@ test('password hashes, rate limits, expiry and logout',()=>{
   const session=auth.login('a-strong-test-password','good');const req={headers:{authorization:'Bearer '+session.token}};assert.ok(auth.authorized(req));time+=8*3600000;assert.equal(auth.authorized(req),false);
   const next=auth.login('a-strong-test-password','next');auth.logout(next.token);assert.equal(auth.authorized({headers:{authorization:'Bearer '+next.token}}),false);
 });
+test('the agent enables exports on startup and retries temporarily unavailable configurations',()=>{
+  const venue=path.join(temp,'upgrade-export-startup');
+  const first={id:'first',root:path.join(venue,'first')};
+  const second={id:'second',root:path.join(venue,'second')};
+  const configPath=item=>path.join(item.root,'profiles','config.json');
+  for(const item of [first,second])fs.mkdirSync(path.dirname(configPath(item)),{recursive:true});
+  const previous='\uFEFF{\r\n  "SAVE_UPGRADE_TIMERS": false,\r\n  "UNRELATED": {"level": 14}\r\n}\r\n';
+  fs.writeFileSync(configPath(first),previous);
+  fs.writeFileSync(configPath(second),'{');
+  const timers=createUpgradeTimers({engine:{mobileConfig:()=>({instances:[first,second]}),resolveAutoClashRootPath:item=>item.root}});
+  try{
+    timers.start();
+    const updated=fs.readFileSync(configPath(first),'utf8');
+    assert(updated.startsWith('\uFEFF'));
+    assert(updated.endsWith('\r\n'));
+    assert.deepEqual(JSON.parse(updated.slice(1)),{SAVE_UPGRADE_TIMERS:true,UNRELATED:{level:14}});
+    assert.deepEqual(timers.status().instances.map(item=>item.state),['waiting-file','config-error']);
+    assert.equal(fs.readFileSync(configPath(second),'utf8'),'{');
+    fs.writeFileSync(configPath(second),'{}');
+    timers.enableExports();
+    assert.equal(JSON.parse(fs.readFileSync(configPath(second),'utf8')).SAVE_UPGRADE_TIMERS,true);
+    const backups=fs.readdirSync(path.dirname(configPath(first))).filter(name=>name.startsWith('config.json.bak-upgrade-timers-'));
+    assert.equal(backups.length,1);
+    assert.equal(fs.readFileSync(path.join(path.dirname(configPath(first)),backups[0]),'utf8'),previous);
+  }finally{timers.close();}
+});
 test('authenticated API, secrets, profiles, conflicts and static-only serving',async()=>{
   const auth=createAuth(process.env.ACBOT_WEB_DATA);auth.setPassword('another-strong-test-password');server=createServer({auth});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
@@ -26,6 +53,8 @@ test('authenticated API, secrets, profiles, conflicts and static-only serving',a
   assert.equal((await request('/api/instances/main/log')).status,401);
   assert.equal((await request('/api/autostart')).status,401);
   assert.equal((await request('/api/autostart',{method:'POST'})).status,401);
+  assert.equal((await request('/api/upgrade-observations')).status,401);
+  assert.equal((await request('/api/upgrade-observations',{method:'POST'})).status,401);
   assert.equal((await request('/api/bot/start',{method:'POST'})).status,401);
   assert.equal((await request('/api/login',{method:'POST',headers:{Origin:'https://evil.example','Content-Type':'application/json'},body:JSON.stringify({password:'another-strong-test-password'})})).status,403);
   const hostileHost=await new Promise((resolve,reject)=>require('node:http').get(base+'/api/status',{headers:{Host:'evil.example'}},res=>{res.resume();resolve(res.statusCode);}).on('error',reject));
@@ -36,12 +65,49 @@ test('authenticated API, secrets, profiles, conflicts and static-only serving',a
   const initial=await api('/api/status');assert.equal(initial.status,200);assert.deepEqual(initial.data.instances,[]);assert.equal(initial.data.botRunning,false);const updates=await api('/api/updates');assert.equal(updates.data.portable,false);assert.equal((await api('/api/updates/install',{})).status,400);const accountView=await api('/api/accounts');assert.equal(accountView.status,200);assert.deepEqual(accountView.data.accounts,[]);
   assert.deepEqual((await api('/api/autostart')).data,{instances:[],queue:null});
   assert.equal((await api('/api/autostart',{instances:['unknown']})).status,400);
+  const upgrades=await api('/api/upgrade-observations');
+  assert.equal(upgrades.status,200);
+  assert.equal(upgrades.data.source,'acbot');
+  assert.deepEqual(upgrades.data.captures,[]);
+  assert.deepEqual(upgrades.data.instances,[]);
+  assert.equal((await api('/api/upgrade-observations',{instance:null})).status,404);
   assert.equal((await request('/service/server.cjs')).status,404);assert.equal((await request('/data/.env')).status,404);
   const index=await request('/');assert.equal(index.status,200);assert.match(await index.text(),/<title>ACBot/);
   const settings=await request('/settings/');assert.match(await settings.text(),/bridge.js/);
   const acbot=path.join(temp,'acbot'),profilePath=path.join(acbot,'profiles','config.json');fs.mkdirSync(path.dirname(profilePath),{recursive:true});fs.writeFileSync(profilePath,JSON.stringify({FARMING_ENABLED:true,UPGRADE_WALLS:false,ATTACK_MIN_GOLD:100,TH_LEVEL:14,HOME_UPGRADE_SLOTS:['','','']}));
   const config=(await api('/api/config')).data;config.discordToken='test-secret-never-return-this';config.autoControlInstances=['main','Main',acbot,'','pro','false','auto',''].join('|');config.logs=[];
   assert.equal((await api('/api/config',config)).status,200);
+  assert.equal(JSON.parse(fs.readFileSync(profilePath,'utf8')).SAVE_UPGRADE_TIMERS,true);
+  assert.equal((await api('/api/upgrade-observations')).data.instances[0].state,'waiting-file');
+  const timerPath=path.join(acbot,'profiles','upgrade_timers.json');
+  const recordedAt=1796509018;
+  fs.writeFileSync(timerPath,JSON.stringify({village:{
+    updated:recordedAt,
+    counts:{builder:{free:0,total:2},research:{free:0,total:1},pet:{free:1,total:1}},
+    upgrades:[
+      {kind:'builder',name:'Archer Tower',finishes_at:recordedAt+3151},
+      {kind:'builder',name:'Archer Tower',finishes_at:recordedAt+4980},
+      {kind:'research',name:'Electro Dragon',seconds_left:172800},
+    ],
+  }}));
+  const native=(await api('/api/upgrade-observations?instance=main&profile=village')).data;
+  assert.equal(native.instances[0].state,'available');
+  assert(native.captures[0].rows.every(row=>row.trackedFrom===recordedAt*1000));
+  assert.deepEqual(native.captures[0].counts.pet,{free:1,total:1});
+  assert.deepEqual(native.captures[0].rows.map(item=>[item.kind,item.name,item.endsAt]),[
+    ['builder','Archer Tower',(recordedAt+3151)*1000],
+    ['builder','Archer Tower',(recordedAt+4980)*1000],
+    ['research','Electro Dragon',(recordedAt+172800)*1000],
+  ]);
+  assert.deepEqual((await api('/api/upgrade-observations?profile=other')).data.captures,[]);
+  fs.writeFileSync(timerPath,'{"village":');
+  const rewriting=(await api('/api/upgrade-observations')).data;
+  assert.equal(rewriting.instances[0].state,'read-error');
+  assert.deepEqual(rewriting.captures,native.captures);
+  fs.writeFileSync(timerPath,JSON.stringify({village:{updated:recordedAt+600,upgrades:[]}}));
+  const refreshed=(await api('/api/upgrade-observations')).data;
+  assert.equal(refreshed.captures[0].observedAt,(recordedAt+600)*1000);
+  assert.deepEqual(refreshed.captures[0].rows,[]);
   const statsDir=path.join(acbot,'logs','stats');fs.mkdirSync(statsDir,{recursive:true});
   fs.writeFileSync(path.join(statsDir,'session-1.json'),JSON.stringify({runtime_seconds:44954,runtime:'12:29:14'}));
   const logRoute='/api/instances/main/log';

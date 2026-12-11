@@ -1134,12 +1134,14 @@ async function closeMobileLdPlayer(config, instance) {
   }
 }
 
-async function captureMobileAdbScreen(config, instance) {
+async function captureMobileAdbScreen(config, instance, {connect = true, timeout = 20000, png = true} = {}) {
   if (!instance?.device) throw new Error(`${instance?.label || "AutoClash"} does not have an ADB device configured`);
   if (!fs.existsSync(config.adbPath)) throw new Error(`ADB was not found: ${config.adbPath}`);
-  await execFileText(config.adbPath, ["connect", instance.device], { timeout: 10000 }).catch(() => "");
+  if (connect) await execFileText(config.adbPath, ["connect", instance.device], { timeout: Math.min(timeout, 10000) }).catch(() => "");
   return new Promise((resolve, reject) => {
-    const child = spawn(config.adbPath, ["-s", instance.device, "exec-out", "screencap", "-p"], {
+    const args = ["-s", instance.device, "exec-out", "screencap"];
+    if (png) args.push("-p");
+    const child = spawn(config.adbPath, args, {
       cwd: runtimeDir(),
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -1148,8 +1150,8 @@ async function captureMobileAdbScreen(config, instance) {
     let stderr = "";
     const timer = setTimeout(() => {
       child.kill();
-      reject(new Error("ADB screencap timed out after 20s"));
-    }, 20000);
+      reject(new Error("ADB screencap timed out after "+Math.round(timeout/1000)+"s"));
+    }, timeout);
     child.stdout.on("data", (chunk) => chunks.push(chunk));
     child.stderr.on("data", (chunk) => {
       stderr += chunk.toString();
@@ -1158,7 +1160,7 @@ async function captureMobileAdbScreen(config, instance) {
       clearTimeout(timer);
       reject(error);
     });
-    child.on("exit", (code) => {
+    child.on("close", (code) => {
       clearTimeout(timer);
       const buffer = Buffer.concat(chunks);
       if (code === 0 && buffer.length > 0) {

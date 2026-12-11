@@ -2,13 +2,14 @@ const fs=require('fs'),path=require('path');
 const {DatabaseSync}=require('node:sqlite');
 const keys=['runtime_seconds','total_attacks','gold_gained','elixir_gained','dark_gained','donations_completed','walls_upgraded','bb_attacks','bb_walls_upgraded','obstacles_removed','upgrades_done','research_done','stars_0','stars_1','stars_2','stars_3'];
 const normalize=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-function profileEvents(text,known){
+function profileEvents(text,known,{includeSessions=false}={}){
  const events=[];
  for(const line of text.split(/\r?\n/)){
   const match=line.match(/\[PROFILES?\]\s*(?:Starting on|Switching to|Root profile swap enabled for)\s+(.+?)\s*$/i);
   if(match){const name=known.find(p=>p===match[1].trim());events.push({type:'begin',profile:name||null});}
   else if(/\[PROFILES?\]\s*Profile loaded OK/i.test(line))events.push({type:'loaded'});
   else if(/\[PROFILES?\].*(?:failed|unable to load|load error)/i.test(line))events.push({type:'failed'});
+  else if(includeSessions&&/\[LOG\]\s*Session log (?:started|ended)\b/i.test(line))events.push({type:'session'});
  }
  return events;
 }
@@ -98,4 +99,4 @@ function createAccountHistory({file,engine,readStats,now=Date.now}){
  }
  return {tick,view,start(){tick();timer=setInterval(tick,2000);timer.unref();},close(){if(closed)return;closed=true;clearInterval(timer);db.close();}};
 }
-module.exports={createAccountHistory,profileEvents};
+module.exports={createAccountHistory,profileEvents,readLog};

@@ -551,6 +551,35 @@ function parseValue(previous, text) {
   if (previous === null ? value !== null : Array.isArray(previous) ? !Array.isArray(value) : !value || Array.isArray(value) || typeof value !== 'object') throw Error('The value must keep its original type.');
   return value;
 }
+function writeProfileSnapshot(current, content, backupTag) {
+  const suffix = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+  const backup = `${current.file}.bak-${backupTag}-${suffix}`;
+  const temp = `${current.file}.tmp-${suffix}`;
+  try {
+    fs.writeFileSync(temp, content, { flag: 'wx' });
+    if (digest(fs.readFileSync(current.file, 'utf8')) !== current.hash) return null;
+    fs.writeFileSync(backup, current.raw, { flag: 'wx' });
+    if (digest(fs.readFileSync(current.file, 'utf8')) !== current.hash) return null;
+    fs.renameSync(temp, current.file);
+    return backup;
+  } finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
+}
+
+function enableUpgradeTimerExport(root) {
+  const current = readProfile(root, GLOBAL_PROFILE);
+  if (current.config.SAVE_UPGRADE_TIMERS === true) return false;
+
+  const {raw, config} = current;
+  const newline = raw.includes('\r\n') ? '\r\n' : '\n';
+  const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const trailing = raw.match(/\s*$/)[0];
+  const updated = JSON.stringify({...config, SAVE_UPGRADE_TIMERS: true}, null, 2).replace(/\n/g, newline);
+  if (!writeProfileSnapshot(current, bom + updated + trailing, 'upgrade-timers')) {
+    throw Error('ACBot configuration changed while enabling upgrade export.');
+  }
+  return true;
+}
+
 function saveProfile(session) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const current = readProfile(session.root, session.profile);
@@ -570,17 +599,8 @@ function saveProfile(session) {
     }
     const next = current.config;
     for (const [key, value] of session.changes) Object.defineProperty(next, key, { value, enumerable: true, writable: true, configurable: true });
-    const suffix = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
-    const backup = `${current.file}.bak-discord-${suffix}`;
-    const temp = `${current.file}.tmp-${suffix}`;
-    try {
-      fs.writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { flag: 'wx' });
-      if (digest(fs.readFileSync(current.file, 'utf8')) !== current.hash) continue;
-      fs.writeFileSync(backup, current.raw, { flag: 'wx' });
-      if (digest(fs.readFileSync(current.file, 'utf8')) !== current.hash) continue;
-      fs.renameSync(temp, current.file);
-      return backup;
-    } finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
+    const backup = writeProfileSnapshot(current, JSON.stringify(next, null, 2) + '\n', 'discord');
+    if (backup) return backup;
   }
   throw Error('AutoClash is updating this profile continuously. Your edits are still pending; try Save changes again.');
 }
@@ -919,4 +939,4 @@ function createProfileEditor({ request, rootForInstance, restartInstance, busy =
   }
   return { handle };
 }
-module.exports = { editable, createProfileEditor, readProfile, saveProfile, listProfiles, parseValue, category, choices, slotEditor, slotLabel, optionName: title, formattedValue };
+module.exports = { editable, createProfileEditor, readProfile, saveProfile, enableUpgradeTimerExport, listProfiles, parseValue, category, choices, slotEditor, slotLabel, optionName: title, formattedValue };
