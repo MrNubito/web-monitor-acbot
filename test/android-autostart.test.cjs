@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const {test} = require('node:test');
-const {overlayFrames, ownsFocusedWindow, requiredUpdateButton} = require('../service/agent/android-autostart');
+const {overlayFrames, ownsFocusedWindow, apkLaunchControls, createAndroidAutostart} = require('../service/agent/android-autostart');
 
 test('the MuMu window dump identifies a partly hidden floating ACBot button', () => {
   const dump = [
@@ -34,8 +36,64 @@ test('legacy frames and the focused Android window are distinguished from backgr
 test('an APK update requires both the ACBot dialog and its enabled Update now button', () => {
   const title = '<node text="Update required" package="com.autoclash.app" />';
   const button = '<node text="UPDATE NOW" clickable="true" enabled="true" package="com.autoclash.app" bounds="[979,533][1186,623]" />';
-  assert.deepEqual(requiredUpdateButton(title + button, 'com.autoclash.app'), {x: 1082.5, y: 578});
-  assert.equal(requiredUpdateButton(button, 'com.autoclash.app'), null);
-  assert.equal(requiredUpdateButton(title + button.replace('enabled="true"', 'enabled="false"'), 'com.autoclash.app'), null);
-  assert.equal(requiredUpdateButton(title + button.replace('com.autoclash.app', 'com.other.app'), 'com.autoclash.app'), null);
+  assert.deepEqual(apkLaunchControls(title + button, 'com.autoclash.app').update, {x: 1082.5, y: 578});
+  assert.equal(apkLaunchControls(button, 'com.autoclash.app').update, null);
+  assert.equal(apkLaunchControls(title + button.replace('enabled="true"', 'enabled="false"'), 'com.autoclash.app').update, null);
+  assert.equal(apkLaunchControls(title + button.replace('com.autoclash.app', 'com.other.app'), 'com.autoclash.app').update, null);
+});
+
+test('APK authentication and launch use enabled controls from the configured package only', () => {
+  const xml = [
+    '<node text="Authenticate" clickable="true" enabled="true" package="com.android.permissioncontroller" bounds="[0,0][100,100]" />',
+    '<node text="Authenticate" clickable="true" enabled="true" package="com.autoclash.app" bounds="[420,540][890,625]" />',
+    '<node text="" content-desc="LAUNCH THE BOT" clickable="true" enabled="true" package="com.autoclash.app" bounds="[320,670][950,766]" />',
+    '<node text="Authenticate account permissions" clickable="true" enabled="true" package="com.autoclash.app" bounds="[0,0][100,100]" />',
+  ].join('\n');
+  assert.deepEqual(apkLaunchControls(xml, 'com.autoclash.app'), {
+    authenticate: {x: 655, y: 582.5},
+    launch: {x: 635, y: 718},
+    update: null,
+  });
+  assert.equal(apkLaunchControls(xml.replaceAll('enabled="true"', 'enabled="false"'), 'com.autoclash.app').authenticate, null);
+});
+
+test('Android startup uses labelled buttons when graphics and display focus differ', async () => {
+  const assets = path.join(__dirname, '..', 'service', 'agent', 'app', 'assets', 'android-autostart');
+  const focus = '  mCurrentFocus=Window{123 u0 com.autoclash.app/.MainActivity}';
+  let stage = 0;
+  let time = 0;
+  const taps = [];
+  const runner = createAndroidAutostart({
+    adbPath: 'adb',
+    now: () => time,
+    sleep: async ms => { time += ms; },
+    async run(_exe, args, binary) {
+      if (args[0] === 'connect') return '';
+      const command = args.slice(2).join(' ');
+      if (command === 'shell getprop sys.boot_completed') return '1\n';
+      if (command === 'shell dumpsys window displays') return '';
+      if (command === 'shell dumpsys window') return focus;
+      if (command === 'shell dumpsys window windows') {
+        return stage < 2 ? focus : [
+          '  Window #4 Window{123 u0 com.autoclash.app}:',
+          '    package=com.autoclash.app ty=APPLICATION_OVERLAY isOnScreen=true',
+          '    mFrame=[0,0][300,300]',
+        ].join('\n');
+      }
+      if (binary) return fs.readFileSync(path.join(assets, stage < 2 ? 'start.png' : 'running.png'));
+      if (command.startsWith('shell cmd package resolve-activity')) return 'com.autoclash.app/.MainActivity\n';
+      if (command.startsWith('exec-out cat ')) {
+        const label = stage === 0 ? 'Authenticate' : 'Launch the Bot';
+        return '<node text="' + label + '" clickable="true" enabled="true" package="com.autoclash.app" bounds="[2,2][14,14]" />';
+      }
+      if (command.startsWith('shell input tap ')) {
+        taps.push(command);
+        stage++;
+      }
+      return '';
+    },
+  });
+  const result = await runner.start({id: 'apk', device: '127.0.0.1:5557', packageName: 'com.autoclash.app'});
+  assert.deepEqual(taps, ['shell input tap 8 8', 'shell input tap 8 8']);
+  assert.equal(result.ok, true);
 });

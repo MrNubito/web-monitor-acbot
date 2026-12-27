@@ -90,16 +90,24 @@ function ownsFocusedWindow(text, packageName) {
   return Boolean(activity?.includes(' ' + packageName + '/'));
 }
 
-function requiredUpdateButton(xml, packageName) {
+function apkLaunchControls(xml, packageName) {
   const nodes = [...xml.matchAll(/<node\b[^>]*>/g)]
     .map(([node]) => Object.fromEntries([...node.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value])))
     .filter(node => node.package === packageName);
-  if (!nodes.some(node => /^update required$/i.test(node.text))) return null;
-  const button = nodes.find(node => /^update now$/i.test(node.text) && node.clickable === 'true' && node.enabled === 'true');
-  const bounds = button?.bounds?.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/);
-  if (!bounds) return null;
-  const [, left, top, right, bottom] = bounds.map(Number);
-  return right > left && bottom > top ? {x: (left + right) / 2, y: (top + bottom) / 2} : null;
+  function findButton(label) {
+    const button = nodes.find(node => (label.test(node.text?.trim()) || label.test(node['content-desc']?.trim()))
+      && node.clickable === 'true' && node.enabled === 'true');
+    const bounds = button?.bounds?.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/);
+    if (!bounds) return null;
+    const [, left, top, right, bottom] = bounds.map(Number);
+    return right > left && bottom > top ? {x: (left + right) / 2, y: (top + bottom) / 2} : null;
+  }
+  const updateRequired = nodes.some(node => /^update required$/i.test(node.text?.trim()));
+  return {
+    authenticate: findButton(/^(authenticate|autenticar)$/i),
+    launch: findButton(/^(launch the bot|launch bot|lanzar el bot|iniciar el bot)$/i),
+    update: updateRequired ? findButton(/^update now$/i) : null,
+  };
 }
 function runFile(executable, args, binary = false) {
   return new Promise((resolve,reject) => execFile(executable,args,{ windowsHide:true, timeout:15000, encoding:binary?null:'utf8',maxBuffer:16*1024*1024 },(error,stdout,stderr) => error ? reject(Error(binary ? 'Android screenshot failed.' : String(stderr || stdout || error.message).slice(0,300))) : resolve(stdout)));
@@ -116,11 +124,18 @@ function createAndroidAutostart({ adbPath, templateDir = path.join(__dirname,'ap
     const adb = async (args,binary) => { check(); return run(adbPath,['-s',key,...args],binary); };
     const tap = async p => { check(); await adb(['shell','input','tap',String(Math.round(p.x)),String(Math.round(p.y))]); };
     const versionCode = async () => (await adb(['shell','dumpsys','package',instance.packageName])).match(/^\s*versionCode=(\d+)/m)?.[1];
-    async function readUpdateButton() {
+    async function focusedWindow(windowDump = '') {
+      const displays = await adb(['shell','dumpsys','window','displays']).catch(() => '');
+      const hasFocus = text => /^\s*m(?:CurrentFocus|FocusedApp)=/m.test(text);
+      if (hasFocus(displays)) return displays;
+      if (hasFocus(windowDump)) return windowDump;
+      return adb(['shell','dumpsys','window']);
+    }
+    async function readLaunchControls() {
       const file = '/data/local/tmp/acbot-startup-' + randomUUID() + '.xml';
       try {
         await adb(['shell', 'uiautomator', 'dump', file]);
-        return requiredUpdateButton(await adb(['exec-out', 'cat', file]), instance.packageName);
+        return apkLaunchControls(await adb(['exec-out', 'cat', file]), instance.packageName);
       } catch {
         check();
         return null;
@@ -199,26 +214,39 @@ function createAndroidAutostart({ adbPath, templateDir = path.join(__dirname,'ap
           await adb(['shell','am','start','-n',component]); opened=true; await sleep(1500);continue;
         }
         // Match only while ACBot owns the main window. Never click permission dialogs or other apps.
-        const focus = await adb(['shell','dumpsys','window','displays']);
+        const focus = await focusedWindow(windows);
         if (ownsFocusedWindow(focus, instance.packageName)) {
-          const launch = findTemplate(screenshot,templates.launch,null,scales);
-          if (launch && !launched) { report(instance,'Launching game + bot');await tap(launch);launched=true;await sleep(2000);continue; }
-          const auth = findTemplate(screenshot,templates.authenticate,null,scales);
-          if (auth && !authenticated) { report(instance,'Authenticating with the saved key');await tap(auth);authenticated=true;await sleep(2000);continue; }
-          if (now() >= nextDialogCheck) {
+          let launch = !launched && findTemplate(screenshot,templates.launch,null,scales);
+          let auth = !authenticated && findTemplate(screenshot,templates.authenticate,null,scales);
+          if (!launch && !auth && now() >= nextDialogCheck) {
             nextDialogCheck = now()+6000;
-            const update = await readUpdateButton();
-            if (update && update.x < screenshot.width && update.y < screenshot.height) {
+            const controls = await readLaunchControls();
+            const onScreen = button => Boolean(button && button.x < screenshot.width && button.y < screenshot.height);
+            const update = controls?.update;
+            launch = !launched && onScreen(controls?.launch) && controls.launch;
+            auth = !authenticated && onScreen(controls?.authenticate) && controls.authenticate;
+            if (onScreen(update) || launch || auth) {
+              const currentFocus = await focusedWindow();
+              if (!ownsFocusedWindow(currentFocus, instance.packageName)) continue;
+            }
+            if (onScreen(update)) {
               if (updated) throw Error('ACBot is still asking for an update after installing a new version.');
               const current = await versionCode();
               if (!current) throw Error('ACBot requires an update, but the installed version could not be checked.');
-              const currentFocus = await adb(['shell','dumpsys','window','displays']);
-              if (!ownsFocusedWindow(currentFocus, instance.packageName)) continue;
               report(instance,'Waiting for the required ACBot update');
               await tap(update);
               updateFrom = current;
               deadline = now()+180000;
+              continue;
             }
+          }
+          if (launch) { report(instance,'Launching game + bot');await tap(launch);launched=true;await sleep(2000);continue; }
+          if (auth) {
+            await tap(auth);
+            authenticated = true;
+            report(instance,'Authenticate pressed · waiting for Launch');
+            await sleep(2000);
+            continue;
           }
         }
         await sleep(1500);
@@ -227,10 +255,11 @@ function createAndroidAutostart({ adbPath, templateDir = path.join(__dirname,'ap
         : started ? 'Start was pressed, but Running could not be confirmed. Check the APK.'
         : openedMenu ? 'The floating ACBot menu opened, but Start was not recognised.'
           : observedOverlay ? 'The floating ACBot button appeared, but its menu could not be opened.'
+            : authenticated && !launched ? 'Authenticate was pressed, but ACBot did not show Launch. Check the authentication message on the APK screen.'
             : 'The ACBot overlay did not appear. Check the APK screen, activation and overlay permission.';
       throw Error(error);
     } finally { active.delete(key); }
   }
   return { start, isRunning: device=>active.has(device) };
 }
-module.exports = { decodePng, findTemplate, overlayFrames, ownsFocusedWindow, requiredUpdateButton, createAndroidAutostart };
+module.exports = { decodePng, findTemplate, overlayFrames, ownsFocusedWindow, apkLaunchControls, createAndroidAutostart };
