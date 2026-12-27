@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {setImmediate: nextTurn} = require('node:timers/promises');
-const {createInstanceAutostart, observeStartupLog} = require('../service/instance-autostart.cjs');
+const {createInstanceAutostart, observeStartupLog, startInstance} = require('../service/instance-autostart.cjs');
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acbot-start-test-'));
@@ -60,6 +60,80 @@ test('rotated files confirm fresh startup and an open instance needs new activit
   assert.deepEqual(poll(), {activity: true, running: true});
 });
 
+function simulateStart(t, readProcesses, performAction = () => {}) {
+  const file = fixture(t)('log.txt');
+  const root = path.dirname(file);
+  const origin = Date.now();
+  let elapsed = 0;
+  const actions = [], states = [];
+  const engine = {
+    async inspectMobileAutoClash(folder) {
+      assert.equal(folder, root);
+      return readProcesses(elapsed);
+    },
+    resolveMobileLogFile: () => ({filePath: file, ...fs.statSync(file)}),
+    async runMobileAction(_config, instance, name, options) {
+      actions.push({name, exePath: instance.exePath, pid: options.targetProcessId});
+      performAction(name, options.targetProcessId, file);
+    },
+    async acceptMobileAutoClashUpdate() { actions.push({name: 'update'}); },
+    async activateMobileAutoClash(exePath) { actions.push({name: 'activate', exePath}); },
+  };
+  const run = () => startInstance(engine, {}, {exePath: root}, root, new AbortController().signal,
+    (state, message) => states.push({state, message}), {
+      now: () => origin + elapsed,
+      wait: async ms => { elapsed += ms; },
+    });
+  return {run, actions, states, time: offset => new Date(origin + offset).toISOString()};
+}
+
+test('AutoStart waits for the updater and activates and starts the replacement executable', async t => {
+  const old = {pid: 1, exePath: 'old/ACBot.exe', hasWindow: true, title: 'Update Available'};
+  const next = {pid: 3, exePath: 'new/ACBot.exe', hasWindow: true, title: 'ACBot Pro'};
+  let activated = false;
+  const fixture = simulateStart(t, elapsed => {
+    if (elapsed < 1500) return {running: [{...old, startedAt: fixture.time(-500)}], updaters: []};
+    if (elapsed < 70_000) return {running: [], updaters: [{startedAt: fixture.time(1000)}]};
+    activated ||= fixture.actions.some(action => action.name === 'activate');
+    return {running: [{...next, startedAt: fixture.time(69_500),
+      title: activated ? next.title : 'ACBot Activation'}], updaters: []};
+  }, (name, _pid, file) => {
+    if (name === 'start') fs.appendFileSync(file, '[BOT]Main loop started\n');
+  });
+  assert.match(await fixture.run(), /main loop confirmed/);
+  assert.deepEqual(fixture.actions, [
+    {name: 'update'}, {name: 'activate', exePath: next.exePath},
+    {name: 'start', exePath: next.exePath, pid: next.pid},
+  ]);
+  assert.ok(fixture.states.some(row => row.state === 'updating'));
+});
+
+test('AutoStart reports a MediaFire timeout without trying to open or start an instance', async t => {
+  const fixture = simulateStart(t, () => ({
+    running: [],
+    updaters: [{text: "Update Failed | HTTPSConnectionPool(host='www.mediafire.com', port=443): Read timed out. (read timeout=60)"}],
+  }));
+  await assert.rejects(fixture.run(), /ACBot could not finish downloading its update from MediaFire/);
+  assert.deepEqual(fixture.actions, []);
+});
+
+test('a Start click interrupted by a self-update is retried only on the replacement process', async t => {
+  const original = {pid: 1, exePath: 'old/ACBot.exe', hasWindow: true, title: 'ACBot Pro'};
+  const replacement = {pid: 2, exePath: 'new/ACBot.exe', hasWindow: true, title: 'ACBot Pro'};
+  const fixture = simulateStart(t, elapsed => {
+    if (elapsed < 4500) return {running: [{...original, startedAt: fixture.time(-1000)}], updaters: []};
+    if (elapsed < 12_000) return {running: [], updaters: [{startedAt: fixture.time(4200)}]};
+    if (elapsed < 15_000) return {running: [{...original, startedAt: fixture.time(-1000)}], updaters: []};
+    return {running: [{...replacement, startedAt: fixture.time(14_000)}], updaters: []};
+  }, (name, pid, file) => {
+    if (name !== 'start') return;
+    if (pid === original.pid) throw new Error('The first ACBot window closed');
+    fs.appendFileSync(file, '[BOT]Main loop started\n');
+  });
+  assert.match(await fixture.run(), /main loop confirmed/);
+  assert.deepEqual(fixture.actions.map(action => action.pid), [original.pid, replacement.pid]);
+});
+
 function queueFixture(t, launch) {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'acbot-queue-test-'));
   const instances = ['one', 'two', 'three'].map(id => ({id, label: id, active: id !== 'two', exePath: path.join(dir, id)}));
@@ -74,13 +148,13 @@ function queueFixture(t, launch) {
   return queue;
 }
 
-test('the next instance waits for confirmation and the queue stops on failure', async t => {
+test('AutoStart stays sequential and continues after a failed update', async t => {
   const started = [];
   let confirm;
   const queue = queueFixture(t, async (_engine, _config, item, _root, _signal, progress) => {
     started.push(item.id);
     progress('waiting', 'Waiting for log');
-    if (item.id === 'two') throw new Error('No startup confirmation');
+    if (item.id === 'two') throw new Error('The update download timed out.');
     return new Promise(resolve => { confirm = resolve; });
   });
   const job = queue.start(['one', 'two', 'three']);
@@ -90,11 +164,25 @@ test('the next instance waits for confirmation and the queue stops on failure', 
   assert.deepEqual(queue.status().queue.instances.map(item => item.state), ['waiting', 'queued', 'queued']);
   confirm('Main loop confirmed');
   await nextTurn();
-  assert.deepEqual(started, ['one', 'two']);
+  assert.deepEqual(started, ['one', 'two', 'three']);
+  assert.equal(queue.status().queue.state, 'running');
+  assert.deepEqual(queue.status().queue.instances.map(item => item.state), ['confirmed', 'failed', 'waiting']);
+  confirm('Main loop confirmed');
+  await nextTurn();
   const result = queue.status().queue;
   assert.equal(result.id, job.id);
+  assert.equal(result.state, 'partial');
+  assert.deepEqual(result.instances.map(item => item.state), ['confirmed', 'failed', 'confirmed']);
+  assert.equal(result.instances[1].message, 'The update download timed out.');
+});
+
+test('the queue reports failure after every selected instance has been attempted', async t => {
+  const queue = queueFixture(t, async () => { throw new Error('Could not start.'); });
+  queue.start(['one', 'two']);
+  await nextTurn();
+  const result = queue.status().queue;
   assert.equal(result.state, 'failed');
-  assert.deepEqual(result.instances.map(item => item.state), ['confirmed', 'failed', 'skipped']);
+  assert.deepEqual(result.instances.map(item => item.state), ['failed', 'failed']);
 });
 
 test('cancelling a running queue leaves later instances unstarted', async t => {

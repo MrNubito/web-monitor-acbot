@@ -1,3 +1,5 @@
+param([string]$ExpectedRoot = "")
+
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\autoclash-process.ps1"
 Add-Type -AssemblyName UIAutomationClient
@@ -24,16 +26,18 @@ public static class AutoClashArguments {
 
 $running = @()
 $updaters = @()
-foreach ($item in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'AutoClash%.exe' OR Name LIKE 'ACBot%.exe'")) {
+$rootFilter = Get-AutoClashLongPath $ExpectedRoot
+foreach ($item in @(Get-CimInstance Win32_Process -Filter "Name LIKE '%AutoClash%.exe' OR Name LIKE '%ACBot%.exe'")) {
   $exe = Get-AutoClashLongPath $item.ExecutablePath
   if (!$exe) { continue }
   $process = Get-Process -Id $item.ProcessId -ErrorAction SilentlyContinue
   if (!$process) { continue }
-  $startedAt = $process.StartTime.ToUniversalTime().ToString('o')
+  try { $startedAt = $process.StartTime.ToUniversalTime().ToString('o') } catch { continue }
   if ($item.Name -match '(?i)^(AutoClash|ACBot)_update_.*\.exe$') {
     $arguments = @([AutoClashArguments]::Parse($item.CommandLine) | Select-Object -Skip 1)
     if ($arguments.Count -lt 5 -or $arguments[0] -ne '--self-update') { continue }
     $target = Get-AutoClashLongPath $arguments[1]
+    if (!$target -or ($rootFilter -and ([IO.Path]::GetDirectoryName($target) -ine $rootFilter))) { continue }
     $text = ''
     if ($process.MainWindowHandle -ne 0) {
       try {
@@ -47,10 +51,10 @@ foreach ($item in @(Get-CimInstance Win32_Process -Filter "Name LIKE 'AutoClash%
       arguments = $arguments; text = $text
       blocked = [bool]($text -match '(?i)could not replace old executable|being used by another process|sharing violation|WinError\s*32')
     }
-  } elseif ($item.Name -notmatch '(?i)update|setup|installer|helper|crash') {
+  } elseif ((Test-AutoClashExecutableName $item.Name) -and (!$rootFilter -or ([IO.Path]::GetDirectoryName($exe) -ieq $rootFilter))) {
     $running += [PSCustomObject]@{
       pid = $process.Id; exePath = $exe; startedAt = $startedAt
-      hasWindow = [bool]($process.MainWindowHandle -ne 0)
+      hasWindow = [bool]($process.MainWindowHandle -ne 0); title = $process.MainWindowTitle
     }
   }
 }

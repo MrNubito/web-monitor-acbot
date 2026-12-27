@@ -656,7 +656,7 @@ function execFileText(command, args, options = {}) {
       error.stdout = stdout;
       reject(error);
     });
-    child.on("exit", (code) => {
+    child.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) {
         resolve(stdout);
@@ -1029,7 +1029,7 @@ function mobileLogSummary(log) {
   };
 }
 
-async function executeMobileExeAction(config, action, instance) {
+async function executeMobileExeAction(config, action, instance, {targetProcessId, signal} = {}) {
   const hints = processHintsForInstance(config, instance);
   const args = [
     "-NoProfile",
@@ -1046,11 +1046,12 @@ async function executeMobileExeAction(config, action, instance) {
   ];
   const exePath = resolveAutoClashExePath(instance);
   if (exePath) args.push("-ExePath", exePath);
+  if (targetProcessId) args.push("-TargetProcessId", String(targetProcessId));
   if (["start", "pause", "stop"].includes(action)) {
     args.push("-ControlButtonBottomOffset", String(config.buttonBottomOffset || 32));
   }
   args.push("-RestoreMinimized");
-  return execFileText("powershell", args, { timeout: 30000 });
+  return execFileText("powershell", args, { timeout: 30000, signal });
 }
 
 function openMobileAutoClashExe(instance) {
@@ -1069,22 +1070,25 @@ function openMobileAutoClashExe(instance) {
   return exePath;
 }
 
-async function inspectMobileAutoClash(instance) {
-  const exePath = resolveAutoClashExePath(instance);
-  if (!exePath || !fs.existsSync(exePath) || !fs.statSync(exePath).isFile()) {
-    throw new Error("The ACBot executable could not be found. Check the instance path.");
-  }
+async function inspectMobileAutoClash(root, signal) {
   const output = await execFileText("powershell", [
     "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-    path.join(runtimeDir(), "detect-autoclash-process.ps1"), "-ExePath", exePath, "-IncludeBackground",
-  ], { timeout: 15000 });
-  return JSON.parse(output.trim() || "[]");
+    path.join(runtimeDir(), "inspect-autoclash-updaters.ps1"), "-ExpectedRoot", root,
+  ], { timeout: 20000, signal });
+  return JSON.parse(output.trim());
 }
 
-function activateMobileAutoClash(exePath) {
+function acceptMobileAutoClashUpdate(root, signal) {
+  return execFileText("powershell", [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+    runtimeHandleAutoClashUpdateScriptPath(), "-ExpectedRoot", root, "-AcceptOnly",
+  ], { timeout: 15000, signal });
+}
+
+function activateMobileAutoClash(exePath, signal) {
   return execFileText("powershell", [
     "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", runtimeActivateAutoClashLaunchScriptPath(), "-ExePath", exePath,
-  ], { timeout: 90000 });
+  ], { timeout: 90000, signal });
 }
 
 async function closeMobileAutoClashExe(instance) {
@@ -1270,13 +1274,13 @@ async function captureMobileFullScreen() {
   return buffer;
 }
 
-async function runMobileAction(config, instance, action) {
+async function runMobileAction(config, instance, action, options = {}) {
   if (["start", "pause", "stop", "show", "hide"].includes(action)) {
-    return executeMobileExeAction(config, action, instance);
+    return executeMobileExeAction(config, action, instance, options);
   }
   if (action === "openexe") {
     const exePath = openMobileAutoClashExe(instance);
-    const activationOutput = await activateMobileAutoClash(exePath);
+    const activationOutput = options.activate === false ? "" : await activateMobileAutoClash(exePath);
     return `AutoClash opened: ${exePath}\n${activationOutput.trim()}`;
   }
   if (action === "closeexe") {
@@ -1511,13 +1515,14 @@ function startBotIfAutoStartEnabled() {
 
 const androidAutostartJobs = new Map();
 let androidAutostartShuttingDown = false;
-async function runAndroidAutostart(instance, adbPath) {
+async function runAndroidAutostart(instance, adbPath, onProgress) {
   if (androidAutostartShuttingDown) throw Error('Monitor is closing.');
   if (androidAutostartJobs.has(instance.device)) throw Error('Android Autostart is already running for this device.');
   if (!adbPath || !fs.existsSync(adbPath)) throw Error('Select a valid ADB executable in the AutoClash tab.');
   const controller = new AbortController();
-  androidAutostartJobs.set(instance.device, controller);
+  androidAutostartJobs.set(instance.device, {controller, type: 'start'});
   const progress = (id, message) => {
+    onProgress?.(message);
     sendLog('info', '[Android Autostart] ' + instance.label + ': ' + message);
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('android:autostart-progress', { id, message });
   };
@@ -1527,6 +1532,26 @@ async function runAndroidAutostart(instance, adbPath) {
   } catch (error) { progress(instance.id, error.message); throw error; }
   finally { androidAutostartJobs.delete(instance.device); }
 }
+function cancelAndroidAutostart(device) {
+  const job = androidAutostartJobs.get(device);
+  if (job?.type === 'start') job.controller.abort();
+  return {ok: true};
+}
+
+async function stopAndroidApk(instance, adbPath) {
+  if (androidAutostartShuttingDown) throw Error('Monitor is closing.');
+  if (androidAutostartJobs.has(instance.device)) throw Error('An Android action is already running for this device.');
+  if (!adbPath || !fs.existsSync(adbPath)) throw Error('Select a valid ADB executable in the AutoClash tab.');
+  const controller = new AbortController();
+  androidAutostartJobs.set(instance.device, {controller, type: 'stop'});
+  try {
+    await execFileText(adbPath, ['-s', instance.device, 'shell', 'am', 'force-stop', instance.packageName],
+      {timeout: 12000, signal: controller.signal});
+  } finally {
+    androidAutostartJobs.delete(instance.device);
+  }
+}
+
 function startConfiguredAndroidInstances() {
   const env = parseEnvFile();
   const config = require('../android-apk-monitor').configFromEnv(env);
@@ -1545,9 +1570,7 @@ ipcMain.handle('android:autostart', async (_event, settings, id) => {
   if (!instance) throw Error('Unknown Android APK instance.');
   return runAndroidAutostart(instance, config.adbPath);
 });
-ipcMain.handle('android:autostart-cancel', (_event, device) => {
-  androidAutostartJobs.get(device)?.abort(); return { ok:true };
-});
+ipcMain.handle('android:autostart-cancel', (_event, device) => cancelAndroidAutostart(device));
 
 ipcMain.handle("android:devices", async () => {
   const adbPath = configFromEnv().autoControlAdbPath;
@@ -1639,4 +1662,4 @@ ipcMain.handle("window:maximize-toggle", () => {
 ipcMain.handle("window:close", () => mainWindow?.close());
 
 
-module.exports = { validateMonitorConfig:()=>require('../../monitor-config.cjs').validateMonitorConfig(configFromEnv()), ensureRuntimeFiles, configFromEnv, envFromConfig, writeEnv, startBot, stopBot, stopBotAndWait, mobileConfig, handleMobileRequest, getMobileInstancesStatus, mobileLogsConfig, listMobileLogFiles, mobileLogSummary, findMobileInstance, resolveAutoClashRootPath, resolveMobileLogFile, timestampMobileLogLines, listMobileProfiles, captureMobileAdbScreen, runMobileAction, inspectMobileAutoClash, activateMobileAutoClash, runAndroidAutostart, startConfiguredAndroidInstances, stopAll: () => { androidAutostartShuttingDown = true; for (const controller of androidAutostartJobs.values()) controller.abort(); stopBot(); }, botRunning: () => Boolean(botProcess) };
+module.exports = { validateMonitorConfig:()=>require('../../monitor-config.cjs').validateMonitorConfig(configFromEnv()), ensureRuntimeFiles, configFromEnv, envFromConfig, writeEnv, startBot, stopBot, stopBotAndWait, mobileConfig, handleMobileRequest, getMobileInstancesStatus, mobileLogsConfig, listMobileLogFiles, mobileLogSummary, findMobileInstance, resolveAutoClashRootPath, resolveMobileLogFile, timestampMobileLogLines, listMobileProfiles, captureMobileAdbScreen, runMobileAction, inspectMobileAutoClash, acceptMobileAutoClashUpdate, activateMobileAutoClash, runAndroidAutostart, cancelAndroidAutostart, stopAndroidApk, startConfiguredAndroidInstances, stopAll: () => { androidAutostartShuttingDown = true; for (const {controller} of androidAutostartJobs.values()) controller.abort(); stopBot(); }, botRunning: () => Boolean(botProcess) };

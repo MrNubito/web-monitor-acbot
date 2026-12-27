@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { execFile } = require('child_process');
+const { randomUUID } = require('node:crypto');
 
 // ADB screenshots and bundled templates are ordinary 8-bit RGB/RGBA PNGs.
 function decodePng(buffer) {
@@ -72,10 +73,33 @@ function findTemplate(image, template, region, scales = [1]) {
   return best;
 }
 function overlayFrames(text, packageName) {
-  return text.split(/(?=  Window #)/).filter(block => block.includes('package='+packageName+' ') && /ty=APPLICATION_OVERLAY/.test(block) && /isOnScreen=true/.test(block)).flatMap(block => {
-    const m = block.match(/mFrame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/);
+  return text.split(/(?=^\s*Window #\d+\s+Window\{)/m).filter(block => {
+    const owner = block.match(/\bpackage=([^\s,}]+)/)?.[1];
+    return owner === packageName && /\bty=APPLICATION_OVERLAY\b/.test(block)
+      && /\bisOnScreen=true\b/.test(block);
+  }).flatMap(block => {
+    const m = block.match(/\b(?:mFrame|frame)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/);
     return m ? [{ left:+m[1],top:+m[2],right:+m[3],bottom:+m[4] }] : [];
   });
+}
+
+function ownsFocusedWindow(text, packageName) {
+  const focus = /^\s*mCurrentFocus=(.+)$/m.exec(text)?.[1];
+  if (focus) return focus.includes(' ' + packageName + '/');
+  const activity = /^\s*mFocusedApp=(.+)$/m.exec(text)?.[1];
+  return Boolean(activity?.includes(' ' + packageName + '/'));
+}
+
+function requiredUpdateButton(xml, packageName) {
+  const nodes = [...xml.matchAll(/<node\b[^>]*>/g)]
+    .map(([node]) => Object.fromEntries([...node.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, key, value]) => [key, value])))
+    .filter(node => node.package === packageName);
+  if (!nodes.some(node => /^update required$/i.test(node.text))) return null;
+  const button = nodes.find(node => /^update now$/i.test(node.text) && node.clickable === 'true' && node.enabled === 'true');
+  const bounds = button?.bounds?.match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/);
+  if (!bounds) return null;
+  const [, left, top, right, bottom] = bounds.map(Number);
+  return right > left && bottom > top ? {x: (left + right) / 2, y: (top + bottom) / 2} : null;
 }
 function runFile(executable, args, binary = false) {
   return new Promise((resolve,reject) => execFile(executable,args,{ windowsHide:true, timeout:15000, encoding:binary?null:'utf8',maxBuffer:16*1024*1024 },(error,stdout,stderr) => error ? reject(Error(binary ? 'Android screenshot failed.' : String(stderr || stdout || error.message).slice(0,300))) : resolve(stdout)));
@@ -91,6 +115,19 @@ function createAndroidAutostart({ adbPath, templateDir = path.join(__dirname,'ap
     const check = () => { if (signal?.aborted) throw Error('Android Autostart cancelled.'); };
     const adb = async (args,binary) => { check(); return run(adbPath,['-s',key,...args],binary); };
     const tap = async p => { check(); await adb(['shell','input','tap',String(Math.round(p.x)),String(Math.round(p.y))]); };
+    const versionCode = async () => (await adb(['shell','dumpsys','package',instance.packageName])).match(/^\s*versionCode=(\d+)/m)?.[1];
+    async function readUpdateButton() {
+      const file = '/data/local/tmp/acbot-startup-' + randomUUID() + '.xml';
+      try {
+        await adb(['shell', 'uiautomator', 'dump', file]);
+        return requiredUpdateButton(await adb(['exec-out', 'cat', file]), instance.packageName);
+      } catch {
+        check();
+        return null;
+      } finally {
+        await run(adbPath, ['-s', key, 'shell', 'rm', '-f', file]).catch(() => {});
+      }
+    }
     const connected = async () => {
       if (key.includes(':')) await run(adbPath,['connect',key]).catch(()=>{});
       return (await adb(['shell','getprop','sys.boot_completed']).catch(()=>'' )).trim() === '1';
@@ -113,14 +150,30 @@ function createAndroidAutostart({ adbPath, templateDir = path.join(__dirname,'ap
       }
       for (const name of ['authenticate','launch','start','running']) templates[name] ||= decodePng(fs.readFileSync(path.join(templateDir,name+'.png')));
       let opened=false, authenticated=false, launched=false, started=false, bubbleClicks=0, lastBubble=0;
-      const deadline = now()+150000;
+      let observedOverlay=false, openedMenu=false;
+      let nextDialogCheck=0, updateFrom=null, updated=false;
+      let deadline = now()+150000;
       while (now()<deadline) {
         check();
+        if (updateFrom) {
+          const current = await versionCode();
+          if (!current || current === updateFrom) {
+            await sleep(2000);
+            continue;
+          }
+          report(instance,'Update installed. Reopening ACBot');
+          updateFrom = null;
+          updated = true;
+          opened = authenticated = launched = false;
+          deadline = now()+150000;
+        }
         const windows = await adb(['shell','dumpsys','window','windows']);
         const frames = overlayFrames(windows,instance.packageName);
+        observedOverlay ||= frames.length > 0;
         const screenshot = decodePng(await adb(['exec-out','screencap','-p'],true));
         const scales = [1, screenshot.width/1600, 2/3,0.8,1.25,1.5,2];
         const menus = frames.filter(f=>f.right-f.left > 160 && Math.abs((f.right-f.left)-(f.bottom-f.top))<15);
+        openedMenu ||= menus.length > 0;
         for (const frame of menus) {
           if (findTemplate(screenshot,templates.running,frame,scales)) {
             report(instance,started?'Bot started successfully':'Bot is already running');
@@ -146,17 +199,38 @@ function createAndroidAutostart({ adbPath, templateDir = path.join(__dirname,'ap
           await adb(['shell','am','start','-n',component]); opened=true; await sleep(1500);continue;
         }
         // Match only while ACBot owns the main window. Never click permission dialogs or other apps.
-        if (windows.split(/\r?\n/).some(line => /topApp=ActivityRecord|mObscuringWindow=|mCurrentFocus=/.test(line) && line.includes(instance.packageName+'/'))) {
+        const focus = await adb(['shell','dumpsys','window','displays']);
+        if (ownsFocusedWindow(focus, instance.packageName)) {
           const launch = findTemplate(screenshot,templates.launch,null,scales);
           if (launch && !launched) { report(instance,'Launching game + bot');await tap(launch);launched=true;await sleep(2000);continue; }
           const auth = findTemplate(screenshot,templates.authenticate,null,scales);
           if (auth && !authenticated) { report(instance,'Authenticating with the saved key');await tap(auth);authenticated=true;await sleep(2000);continue; }
+          if (now() >= nextDialogCheck) {
+            nextDialogCheck = now()+6000;
+            const update = await readUpdateButton();
+            if (update && update.x < screenshot.width && update.y < screenshot.height) {
+              if (updated) throw Error('ACBot is still asking for an update after installing a new version.');
+              const current = await versionCode();
+              if (!current) throw Error('ACBot requires an update, but the installed version could not be checked.');
+              const currentFocus = await adb(['shell','dumpsys','window','displays']);
+              if (!ownsFocusedWindow(currentFocus, instance.packageName)) continue;
+              report(instance,'Waiting for the required ACBot update');
+              await tap(update);
+              updateFrom = current;
+              deadline = now()+180000;
+            }
+          }
         }
         await sleep(1500);
       }
-      throw Error(started ? 'Start was pressed, but Running could not be confirmed. Check the APK.' : 'ACBot did not reach Start. Check the saved key, permissions and APK screen.');
+      const error = updateFrom ? 'ACBot did not finish updating within 3 minutes. Check the updater on the emulator.'
+        : started ? 'Start was pressed, but Running could not be confirmed. Check the APK.'
+        : openedMenu ? 'The floating ACBot menu opened, but Start was not recognised.'
+          : observedOverlay ? 'The floating ACBot button appeared, but its menu could not be opened.'
+            : 'The ACBot overlay did not appear. Check the APK screen, activation and overlay permission.';
+      throw Error(error);
     } finally { active.delete(key); }
   }
   return { start, isRunning: device=>active.has(device) };
 }
-module.exports = { decodePng, findTemplate, overlayFrames, createAndroidAutostart };
+module.exports = { decodePng, findTemplate, overlayFrames, ownsFocusedWindow, requiredUpdateButton, createAndroidAutostart };

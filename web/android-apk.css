@@ -1,0 +1,52 @@
+.apk-heading { align-items: flex-end; gap: 15px; }
+.apk-select {
+  display: grid;
+  grid-template-columns: minmax(120px, 230px) auto;
+  align-items: end;
+  gap: 6px 8px;
+}
+.apk-select label { grid-column: 1 / -1; color: var(--muted, #bdb3c3); font-size: 12px; }
+.apk-select :is(select, button) { min-height: 38px; min-width: 0; }
+.apk-select select { width: 100%; }
+.apk-notice { justify-content: space-between; gap: 10px; margin-bottom: 15px; }
+.apk-notice p { margin: 0; }
+.apk-notice button { margin-inline-start: auto; white-space: nowrap; }
+.apk-notice:has(p[hidden]) { background: transparent; border: 0; padding: 0; margin-bottom: 10px; }
+.apk-runtime { margin-bottom: 18px; }
+.apk-runtime .panel-header { flex-wrap: wrap; gap: 8px; }
+.apk-runtime .panel-title p { margin: 5px 0 0; overflow-wrap: anywhere; }
+.apk-state { white-space: normal; }
+.apk-state[data-state=working] { color: #a3efc7; background: #17382f; border-color: #43856b; }
+.apk-state:is([data-state=closed], [data-state=disconnected], [data-state=error]) { color: #ffc0c7; }
+.apk-controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 14px 13px; }
+.apk-controls button, .apk-screen-buttons button { min-height: 38px; }
+.apk-job { margin: 0; padding: 0 14px 13px; color: #c5d9cb; font-size: 12px; }
+.apk-job[data-state=failed] { color: #ffc0c7; }
+.apk-observed { margin: 0 0 18px; }
+.apk-observed h2 { margin: 0 0 9px; font-size: 13px; }
+.apk-observed dl { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.apk-observed dl > div {
+  padding: 12px 14px;
+  border: 1px solid var(--christmas-border, #3a3047);
+  border-radius: 10px;
+  background: var(--christmas-green, #191623);
+  min-width: 0;
+}
+.apk-observed dt { color: #cdcad3; font-size: 11px; }
+.apk-observed dd { margin: 4px 0 0; font-size: clamp(16px, 2vw, 23px); font-variant-numeric: tabular-nums; }
+.apk-media-grid { margin-top: 0; }
+.apk-screen-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+#apkPreview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.apk-search { padding: 9px 12px; }
+.apk-search input { width: 100%; }
+#apkLogs { min-height: 180px; max-height: 390px; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 900px) {
+  .main-nav > [data-page=android] { display: none; }
+  .apk-heading { align-items: stretch; flex-wrap: wrap; }
+  .apk-select { width: 100%; grid-template-columns: minmax(0, 1fr) auto; }
+  .apk-select :is(select, button), .apk-controls button, .apk-screen-buttons button { min-height: 44px; }
+  .apk-observed dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .apk-media-grid .diagnostic-screen .panel-header { align-items: flex-start; flex-wrap: wrap; }
+  .apk-screen-buttons { width: 100%; }
+  .apk-screen-buttons button { flex: 1; }
+}

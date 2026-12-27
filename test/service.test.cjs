@@ -53,6 +53,8 @@ test('authenticated API, secrets, profiles, conflicts and static-only serving',a
   assert.equal((await request('/api/instances/main/log')).status,401);
   assert.equal((await request('/api/autostart')).status,401);
   assert.equal((await request('/api/autostart',{method:'POST'})).status,401);
+  assert.equal((await request('/api/android/workspace')).status,401);
+  assert.equal((await request('/api/android/instances/test/stop',{method:'POST'})).status,401);
   assert.equal((await request('/api/upgrade-observations')).status,401);
   assert.equal((await request('/api/upgrade-observations',{method:'POST'})).status,401);
   assert.equal((await request('/api/bot/start',{method:'POST'})).status,401);
@@ -64,6 +66,8 @@ test('authenticated API, secrets, profiles, conflicts and static-only serving',a
   const api=async(url,body)=>{const res=await request(url,{headers,method:body===undefined?'GET':'POST',body:body===undefined?undefined:JSON.stringify(body)});return {status:res.status,data:await res.json()};};
   const initial=await api('/api/status');assert.equal(initial.status,200);assert.deepEqual(initial.data.instances,[]);assert.equal(initial.data.botRunning,false);const updates=await api('/api/updates');assert.equal(updates.data.portable,false);assert.equal((await api('/api/updates/install',{})).status,400);const accountView=await api('/api/accounts');assert.equal(accountView.status,200);assert.deepEqual(accountView.data.accounts,[]);
   assert.deepEqual((await api('/api/autostart')).data,{instances:[],queue:null});
+  assert.deepEqual((await api('/api/android/workspace')).data,{instances:[],adbReady:false,selected:null});
+  assert.equal((await api('/api/android/instances/unknown/start',{})).status,404);
   assert.equal((await api('/api/autostart',{instances:['unknown']})).status,400);
   const upgrades=await api('/api/upgrade-observations');
   assert.equal(upgrades.status,200);

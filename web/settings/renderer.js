@@ -535,6 +535,14 @@ document.querySelectorAll(".config-tab-button").forEach((button) => {
 });
 
 
+function openSettingsHash() {
+  if (location.hash === '#androidApkConfig') {
+    document.querySelector('[data-config-tab="androidApkConfig"]').click();
+  }
+}
+window.addEventListener('hashchange', openSettingsHash);
+openSettingsHash();
+
 window.monitorApp.onBotLog(appendConsole);
 window.monitorApp.onBotStatus((status) => setRunning(status.running));
 

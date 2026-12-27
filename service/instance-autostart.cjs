@@ -5,6 +5,8 @@ const {setTimeout: sleep} = require('node:timers/promises');
 
 const maxLogBytes = 128 * 1024;
 const logTimeoutMs = 180_000;
+const windowTimeoutMs = 45_000;
+const updateTimeoutMs = 300_000;
 
 function runningAfter(lines, running = false) {
   for (const line of lines) {
@@ -95,63 +97,120 @@ function observeStartupLog(newestLog, {existingProcessStartedAt = null, now = Da
 }
 
 const activationWindow = item => item.hasWindow && /activation/i.test(item.title);
-const mainWindow = item => item.hasWindow && !/activation|^Updating (?:AutoClash|ACBot)|^Update Available/i.test(item.title);
+const updatePrompt = item => item.hasWindow && /^Update Available\b/i.test(item.title);
+const updateWindow = item => item.hasWindow && /^Updating (?:AutoClash|ACBot)\b/i.test(item.title);
+const mainWindow = item => item.hasWindow && !activationWindow(item) && !updatePrompt(item) && !updateWindow(item);
+const processKey = item => item && item.pid + '|' + item.startedAt;
 
-async function startInstance(engine, config, instance, root, signal, progress) {
-  progress('opening', 'Checking the ACBot window');
-  let processes = await engine.inspectMobileAutoClash(instance);
-  signal.throwIfAborted();
-  const existing = processes.find(mainWindow);
+function updateFailure(updaters) {
+  const failed = updaters.find(item => item.blocked || /\b(?:update failed|read timed out|could not download)\b/i.test(item.text));
+  if (!failed) return null;
+  if (failed.blocked) return 'ACBot could not replace its old executable because it is still in use.';
+  if (/timed out/i.test(failed.text)) {
+    const source = /\bmediafire\.com\b/i.test(failed.text) ? ' from MediaFire' : '';
+    return 'ACBot could not finish downloading its update' + source + ' before the connection timed out.';
+  }
+  return 'ACBot reported that its update failed. Check the updater window on the PC.';
+}
+
+async function startInstance(engine, config, instance, root, signal, progress, {now = Date.now, wait = sleep} = {}) {
   const directory = path.join(root, 'logs');
   const newestLog = () => engine.resolveMobileLogFile(path.join(directory, 'log-*.txt')) || engine.resolveMobileLogFile(directory);
-  const observe = observeStartupLog(newestLog, {existingProcessStartedAt: existing ? Date.parse(existing.startedAt) : null});
-
-  if (!processes.length) {
+  const inspect = () => engine.inspectMobileAutoClash(root, signal);
+  progress('opening', 'Checking the ACBot window');
+  let snapshot = await inspect();
+  signal.throwIfAborted();
+  const existing = snapshot.running.find(mainWindow);
+  let observe = observeStartupLog(newestLog, {existingProcessStartedAt: existing ? Date.parse(existing.startedAt) : null});
+  let windowDeadline = now() + windowTimeoutMs;
+  const hardDeadline = windowDeadline + updateTimeoutMs + logTimeoutMs;
+  let update, lastWindow, start, activation, acceptedPrompt;
+  const open = async () => {
     progress('opening', 'Opening ACBot');
-    await engine.runMobileAction(config, instance, 'openexe');
-  } else if (!existing && processes.some(activationWindow)) {
-    progress('opening', 'Waiting for ACBot activation');
-    await engine.activateMobileAutoClash(processes.find(activationWindow).exePath);
-  }
-  signal.throwIfAborted();
+    await engine.runMobileAction(config, instance, 'openexe', {activate: false});
+  };
+  if (!snapshot.running.length && !snapshot.updaters.length) await open();
 
-  const windowDeadline = Date.now() + 45_000;
-  while (!processes.some(mainWindow) && Date.now() < windowDeadline) {
-    processes = await engine.inspectMobileAutoClash(instance);
+  while (now() < hardDeadline) {
     signal.throwIfAborted();
-    if (!processes.some(mainWindow)) await sleep(1800, undefined, {signal});
-  }
-  if (!processes.some(mainWindow)) throw new Error('The ACBot window did not become ready. Check whether it is open on the PC.');
-
-  // A running window and fresh writes can confirm a session that started earlier.
-  if (existing) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const sample = observe();
-      if (sample.activity && sample.running) return 'Already running · fresh log lines confirmed';
-      if (attempt < 2) await sleep(1500, undefined, {signal});
+    const {running, updaters} = snapshot;
+    const problem = updateFailure(updaters);
+    if (problem) throw new Error(problem);
+    const current = running.filter(mainWindow).sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+    const key = processKey(current);
+    const prompt = running.find(updatePrompt);
+    if (updaters.length || prompt || running.some(updateWindow)) {
+      if (!update) {
+        update = {until: now() + updateTimeoutMs, previous: lastWindow || processKey(existing), firstUpdaterAt: null};
+        observe = observeStartupLog(newestLog);
+        start = null;
+      }
+      if (now() >= update.until) throw new Error('ACBot has not finished updating after 5 minutes.');
+      update.resumeAt = null;
+      if (updaters.length && update.firstUpdaterAt === null) {
+        update.firstUpdaterAt = Math.min(...updaters.map(item => Date.parse(item.startedAt)).filter(Number.isFinite));
+      }
+      progress('updating', 'Waiting for ACBot to finish updating');
+      if (!updaters.length && prompt && acceptedPrompt !== processKey(prompt)) {
+        acceptedPrompt = processKey(prompt);
+        await engine.acceptMobileAutoClashUpdate(root, signal);
+      }
+    } else {
+      const ready = item => item && (!update || (processKey(item) !== update.previous &&
+        (!Number.isFinite(update.firstUpdaterAt) || Date.parse(item.startedAt) >= update.firstUpdaterAt)));
+      const dialog = running.find(item => activationWindow(item) && ready(item));
+      if (!ready(current) && dialog && activation !== processKey(dialog)) {
+        activation = processKey(dialog);
+        progress('opening', 'Waiting for ACBot activation');
+        await engine.activateMobileAutoClash(dialog.exePath, signal);
+        windowDeadline = now() + windowTimeoutMs;
+        if (update) update.resumeAt = now();
+      } else if (update && !ready(current)) {
+        update.resumeAt ??= now();
+        const elapsed = now() - update.resumeAt;
+        if (elapsed >= windowTimeoutMs) throw new Error('The updater closed, but the new ACBot window did not reopen.');
+        progress('updating', 'Waiting for the new ACBot window');
+        if (elapsed >= 10_000 && !running.length && !update.reopened) {
+          update.reopened = true;
+          await open();
+        }
+      } else if (!current) {
+        if (now() >= windowDeadline) throw new Error('The ACBot window did not become ready. Check whether it is open on the PC.');
+      } else {
+        if (lastWindow !== key) {
+          if (lastWindow && !update) observe = observeStartupLog(newestLog, {existingProcessStartedAt: Date.parse(current.startedAt)});
+          lastWindow = key;
+          start = {readyAt: now(), at: null, sawActivity: false};
+        }
+        update = null;
+        windowDeadline = now() + windowTimeoutMs;
+        const sample = observe();
+        if (sample.activity && sample.running) return 'Running · main loop confirmed in the log';
+        start.sawActivity ||= sample.activity;
+        if (start.at === null && now() - start.readyAt >= 3000) {
+          progress('starting', 'Pressing Start in ACBot');
+          start.at = now();
+          try {
+            await engine.runMobileAction(config, {...instance, exePath: current.exePath}, 'start', {targetProcessId: current.pid, signal});
+          } catch (error) {
+            signal.throwIfAborted();
+            start.error = error;
+            start.errorAt = now();
+          }
+        }
+        if (start.at !== null) {
+          if (start.error && now() - start.errorAt >= 4500) throw start.error;
+          if (now() - start.at >= logTimeoutMs) throw new Error(start.sawActivity
+            ? 'The log updated, but ACBot did not confirm its main loop within 3 minutes.'
+            : 'No new ACBot log lines were detected within 3 minutes.');
+          progress('waiting', start.sawActivity ? 'Log is updating · waiting for the bot’s main loop' : 'Waiting for fresh ACBot log lines');
+        }
+      }
     }
-  } else {
-    const sample = observe();
-    if (sample.activity && sample.running) return 'Running · main loop confirmed in the log';
+    await wait(1500, undefined, {signal});
+    snapshot = await inspect();
   }
-  progress('starting', 'Pressing Start in ACBot');
-  await engine.runMobileAction(config, instance, 'start');
-  signal.throwIfAborted();
-
-  progress('waiting', 'Waiting for fresh ACBot log lines');
-  let sawActivity = false;
-  const deadline = Date.now() + logTimeoutMs;
-  while (Date.now() < deadline) {
-    const sample = observe();
-    if (sample.activity && sample.running) return 'Running · main loop confirmed in the log';
-    if (sample.activity && !sawActivity) {
-      sawActivity = true;
-      progress('waiting', 'Log is updating · waiting for the bot’s main loop');
-    }
-    await sleep(1500, undefined, {signal});
-  }
-  throw new Error(sawActivity ? 'The log updated, but ACBot did not confirm its main loop within 3 minutes.'
-    : 'No new ACBot log lines were detected within 3 minutes.');
+  throw new Error('ACBot did not finish restarting and confirm its log within the startup limit.');
 }
 
 function createInstanceAutostart({engine, launch = startInstance}) {
@@ -178,19 +237,23 @@ function createInstanceAutostart({engine, launch = startInstance}) {
             throw new Error('Instance settings changed. Start a new queue to use the current settings.');
           }
           const message = await launch(engine, config, current, target.root, signal, progress);
+          signal.throwIfAborted();
           progress('confirmed', message);
         } catch (error) {
-          if (signal.aborted) progress('cancelled', 'Confirmation cancelled');
-          else {
-            progress('failed', String(error.message || error).split(/\r?\n/)[0].slice(0, 240));
-            queue.state = 'failed';
+          if (signal.aborted) {
+            progress('cancelled', 'Confirmation cancelled');
+            break;
           }
-          break;
+          progress('failed', String(error?.message || error).split(/\r?\n/)[0].slice(0, 240));
         }
       }
     } finally {
       if (signal.aborted) queue.state = 'cancelled';
-      if (queue.state === 'running') queue.state = 'completed';
+      if (queue.state === 'running') {
+        const hasFailures = queue.instances.some(row => row.state === 'failed');
+        const hasConfirmations = queue.instances.some(row => row.state === 'confirmed');
+        queue.state = hasFailures ? (hasConfirmations ? 'partial' : 'failed') : 'completed';
+      }
       for (const row of queue.instances) {
         if (row.state === 'queued') Object.assign(row, {state: 'skipped', message: 'Not started'});
       }
@@ -249,4 +312,4 @@ function createInstanceAutostart({engine, launch = startInstance}) {
   };
 }
 
-module.exports = {createInstanceAutostart, observeStartupLog};
+module.exports = {createInstanceAutostart, observeStartupLog, startInstance};

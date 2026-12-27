@@ -29,7 +29,7 @@
 .autostart-flag, .autostart-state { font-size: 11px; color: var(--soft); }
 .autostart-flag[data-active=true], .autostart-state[data-state=confirmed] { color: #8ce7ab; }
 .autostart-state[data-state=failed] { color: #ff8396; }
-.autostart-state[data-state=waiting] { color: #ffb36a; }
+.autostart-state[data-state=waiting], .autostart-state[data-state=updating] { color: #ffb36a; }
 #autostartNotice:empty { display: none; }
 #autostartProgress { width: 100%; height: 10px; accent-color: #a74ce7; }
 .autostart-queue { margin: 14px 0 0; padding: 0; list-style: none; }

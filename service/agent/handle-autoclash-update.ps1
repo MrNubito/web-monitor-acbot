@@ -4,10 +4,12 @@ param(
   [string]$ProgressWindowTitle = "Updating AutoClash",
   [string[]]$UpdateButtonNames = @("Update Now", "Update"),
   [string]$CloseButtonName = "Close",
-  [string]$ExpectedRoot = ""
+  [string]$ExpectedRoot = "",
+  [switch]$AcceptOnly
 )
 
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\autoclash-process.ps1"
 
 Add-Type @"
 using System;
@@ -88,9 +90,9 @@ function Test-WindowMatchesRoot {
     return $false
   }
 
-  $normalizedRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
-  $normalizedPath = [System.IO.Path]::GetFullPath($processPath)
-  return $normalizedPath.StartsWith($normalizedRoot, [System.StringComparison]::OrdinalIgnoreCase)
+  $normalizedRoot = Get-AutoClashLongPath $Root
+  $normalizedPath = Get-AutoClashLongPath $processPath
+  return [System.IO.Path]::GetDirectoryName($normalizedPath) -ieq $normalizedRoot
 }
 
 function Test-UpdateWindowTitle([string]$ActualTitle, [string]$Title) {
@@ -135,8 +137,8 @@ function Get-AutomationWindow {
   Add-Type -AssemblyName UIAutomationClient
   Add-Type -AssemblyName UIAutomationTypes
 
-  $root = [System.Windows.Automation.AutomationElement]::RootElement
-  $windows = $root.FindAll(
+  $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+  $windows = $desktop.FindAll(
     [System.Windows.Automation.TreeScope]::Children,
     [System.Windows.Automation.Condition]::TrueCondition
   )
@@ -149,9 +151,7 @@ function Get-AutomationWindow {
     if (-not [string]::IsNullOrWhiteSpace($Root)) {
       try {
         $processPath = (Get-Process -Id $window.Current.ProcessId -ErrorAction Stop).Path
-        $normalizedRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
-        $normalizedPath = [System.IO.Path]::GetFullPath($processPath)
-        if (-not $normalizedPath.StartsWith($normalizedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if (([IO.Path]::GetDirectoryName((Get-AutoClashLongPath $processPath))) -ine (Get-AutoClashLongPath $Root)) {
           continue
         }
       } catch {
@@ -273,6 +273,12 @@ function Window-ContainsText {
 }
 
 $updateWindow = Find-WindowByTitle -Title $UpdateWindowTitle -Root $ExpectedRoot
+if ($AcceptOnly) {
+  if ($updateWindow -ne [IntPtr]::Zero -and !(Invoke-AutomationButton -Title $UpdateWindowTitle -Names $UpdateButtonNames)) {
+    throw "ACBot's update prompt could not be accepted. Check the update window on the PC."
+  }
+  exit 0
+}
 $progressWindow = Find-WindowByTitle -Title $ProgressWindowTitle -Root $ExpectedRoot
 if ($updateWindow -eq [IntPtr]::Zero -and $progressWindow -eq [IntPtr]::Zero) {
   Write-Output "UpdateAvailable=False"

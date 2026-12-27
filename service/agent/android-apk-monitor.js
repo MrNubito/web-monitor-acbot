@@ -7,7 +7,7 @@ function redact(text) {
   if (/licen[cs]e|password|api[_ -]?key|\btoken\b/i.test(text)) return '[Sensitive app log omitted]';
   return String(text).replace(/AC-[A-Z0-9-]{8,}/gi, '[redacted]').replace(/```/g, "'''").slice(0, 700);
 }
-function configFromEnv(env) {
+function configFromEnv(env, { requireDiscord = true } = {}) {
   const enabled = env.ANDROID_APK_ENABLED === 'true';
   let instances;
   try { instances = JSON.parse(env.ANDROID_APK_INSTANCES || '[]'); } catch { throw Error('Android APK instance settings are not valid. Save the Android APK tab again.'); }
@@ -21,7 +21,7 @@ function configFromEnv(env) {
     if (!/^[a-zA-Z0-9_-]{1,40}$/.test(id) || ids.has(id)) throw Error('Android APK instance IDs must be unique letters, numbers or hyphens.');
     if (!/^[a-zA-Z0-9_.:[\]-]{1,150}$/.test(device)) throw Error(`Set a valid ADB device for Android APK ${index + 1}.`);
     if (!/^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(packageName)) throw Error('Set a valid Android package name.');
-    if (!/^\d{10,22}$/.test(channelId)) throw Error('Set a Discord channel ID for each Android APK instance.');
+    if ((requireDiscord || channelId) && !/^\d{10,22}$/.test(channelId)) throw Error('Set a Discord channel ID for each Android APK instance.');
     const liveLogChannelId = String(item.liveLogChannelId || '').trim();
     if (liveLogChannelId && !/^\d{10,22}$/.test(liveLogChannelId)) throw Error('Set a valid live log channel ID or leave it blank.');
     ids.add(id);
@@ -125,6 +125,32 @@ function makePanel(observation, idleMinutes, includeButtons = true) {
 function defaultRun(adbPath, args, binary = false) {
   return new Promise(resolve => execFile(adbPath, args, { encoding: binary ? null : 'utf8', windowsHide: true, timeout: 10000, maxBuffer: binary ? 16 * 1024 * 1024 : 4 * 1024 * 1024 }, (error, stdout, stderr) => resolve({ code: error?.code || 0, stdout: stdout || (binary ? Buffer.alloc(0) : ''), stderr: String(stderr || '') })));
 }
+async function pollApkObservation(s, config, run = defaultRun, now = Date.now) {
+  const adb = (target, args) => run(config.adbPath, ['-s', target.instance.device, ...args]);
+  const at = now(); s.lastCheckAt = at; s.error = '';
+  if (s.instance.device.includes(':')) await run(config.adbPath, ['connect', s.instance.device]);
+  const connection = await adb(s, ['get-state']);
+  s.connected = !connection.code && String(connection.stdout).trim() === 'device';
+  if (!s.connected) return 'disconnected';
+  const pid = await adb(s, ['shell', 'pidof', s.instance.packageName]);
+  const pids = String(pid.stdout).trim().split(/\s+/).filter(v => /^\d+$/.test(v));
+  if (!pids.length) {
+    if (pid.code && pid.code !== 1) { s.error = 'Unable to check the app process.'; return 'error'; }
+    s.pid = ''; s.primed = false; return 'closed';
+  }
+  const changed = s.pid !== pids[0];
+  if (changed) {
+    s.pid = pids[0]; s.primed = false; s.paused = false; s.lastActivityAt = null; s.attachedAt = at;
+    const clock = await adb(s, ['shell', 'date', '+%s']);
+    const seconds = Number(String(clock.stdout).trim());
+    s.clockOffset = !clock.code && Number.isFinite(seconds) && seconds > 0 ? at - seconds * 1000 : 0;
+  }
+  const logs = await adb(s, ['logcat', '-d', '-v', 'epoch', '--pid=' + s.pid, '-t', '1000']);
+  if (logs.code || /permission denied|unknown option|invalid option/i.test(logs.stderr)) { s.error = 'App logs could not be read through ADB.'; return 'error'; }
+  s.ingest(String(logs.stdout), at, !s.primed);
+  s.primed = true;
+  return s.activityState(at, config.idleMinutes);
+}
 function createAndroidApkMonitor({ env = process.env, sendPayload, editPayload, sendAlert, createThread, request, guildId, run = defaultRun, now = Date.now, stateFile = path.join(process.cwd(), 'android-apk-state.json') }) {
   const config = configFromEnv(env);
   const observations = config.instances.map(instance => new ApkObservation(instance, now()));
@@ -133,30 +159,6 @@ function createAndroidApkMonitor({ env = process.env, sendPayload, editPayload, 
   let stopped = false, checking = false, timer;
   const lastPayloads = new Map();
   const adb = (s, args, binary) => run(config.adbPath, ['-s', s.instance.device, ...args], binary);
-  async function poll(s) {
-    const at = now(); s.lastCheckAt = at; s.error = '';
-    if (s.instance.device.includes(':')) await run(config.adbPath, ['connect', s.instance.device]);
-    const connection = await adb(s, ['get-state']);
-    if (connection.code || String(connection.stdout).trim() !== 'device') return 'disconnected';
-    const pid = await adb(s, ['shell', 'pidof', s.instance.packageName]);
-    const pids = String(pid.stdout).trim().split(/\s+/).filter(v => /^\d+$/.test(v));
-    if (!pids.length) {
-      if (pid.code && pid.code !== 1) { s.error = 'Unable to check the app process.'; return 'error'; }
-      s.pid = ''; s.primed = false; return 'closed';
-    }
-    const changed = s.pid !== pids[0];
-    if (changed) {
-      s.pid = pids[0]; s.primed = false; s.paused = false; s.lastActivityAt = null; s.attachedAt = at;
-      const clock = await adb(s, ['shell', 'date', '+%s']);
-      const seconds = Number(String(clock.stdout).trim());
-      s.clockOffset = !clock.code && Number.isFinite(seconds) && seconds > 0 ? at - seconds * 1000 : 0;
-    }
-    const logs = await adb(s, ['logcat', '-d', '-v', 'epoch', '--pid=' + s.pid, '-t', '1000']);
-    if (logs.code || /permission denied|unknown option|invalid option/i.test(logs.stderr)) { s.error = 'App logs could not be read through ADB.'; return 'error'; }
-    s.ingest(String(logs.stdout), at, !s.primed);
-    s.primed = true;
-    return s.activityState(at, config.idleMinutes);
-  }
   async function publish(s) {
     const payload = makePanel(s, config.idleMinutes);
     const signature = JSON.stringify(payload);
@@ -222,7 +224,7 @@ function createAndroidApkMonitor({ env = process.env, sendPayload, editPayload, 
       for (const s of observations) {
         if (stopped) break;
         let status;
-        try { status = await poll(s); } catch { status = 'error'; s.error = 'Unable to read APK status. Check ADB settings.'; }
+        try { status = await pollApkObservation(s, config, run, now); } catch { status = 'error'; s.error = 'Unable to read APK status. Check ADB settings.'; }
         const previous = { alerted: s.alerted, lastAlertAt: s.lastAlertAt };
         const alert = s.transition(status, now(), config.alertsEnabled);
         if (alert && sendAlert) {
@@ -273,4 +275,4 @@ function createAndroidApkMonitor({ env = process.env, sendPayload, editPayload, 
   }
   return { config, observations, tick, handle, async start() { if (!config.enabled) return; if (!config.adbPath || !fs.existsSync(config.adbPath)) throw Error('Set a valid ADB executable under AutoClash settings.'); await tick(); timer = setInterval(() => tick().catch(e => console.error('[android]', e.message)), config.checkSeconds * 1000); timer.unref(); }, stop() { stopped = true; clearInterval(timer); } };
 }
-module.exports = { configFromEnv, parseLog, redact, ApkObservation, makePanel, createAndroidApkMonitor };
+module.exports = { configFromEnv, parseLog, redact, ApkObservation, makePanel, createAndroidApkMonitor, pollApkObservation };

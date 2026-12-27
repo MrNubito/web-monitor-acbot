@@ -14,6 +14,7 @@ const {createUpdater}=require('./updates.cjs');
 const {createTelemetryReader}=require('./telemetry.cjs');
 const {createMonitorLifecycle}=require('./monitor-lifecycle.cjs');
 const {createInstanceAutostart}=require('./instance-autostart.cjs');
+const {createAndroidDashboard}=require('./android-dashboard.cjs');
 const {createUpgradeTimers}=require('./upgrade-timers.cjs');
 const {readNativeAccounts,accountView}=require('./native-account-stats.cjs');
 const webDir=path.resolve(__dirname,'../web');
@@ -33,6 +34,7 @@ function createServer({auth=createAuth(host.dataDir),autostart=createInstanceAut
   const ownerKey=fs.readFileSync(ownerFile,'utf8').trim();
   const updater=createUpdater({root:path.resolve(__dirname,'..'),dataDir:host.dataDir});
   const video=createVideoService({engine});
+  const android=createAndroidDashboard(engine);
   const accountHistory=createAccountHistory({file:path.join(host.dataDir,'account-history.db'),engine,readStats});accountHistory.start();
   let telemetryReader;
   async function telemetry(){const helpers=await runtimeTools;telemetryReader||=createTelemetryReader({engine,readStats,runtimeFromStats:helpers.runtimeFromStats});return telemetryReader();}
@@ -125,6 +127,20 @@ function createServer({auth=createAuth(host.dataDir),autostart=createInstanceAut
           return json(res,200,await readLogIssues(log.path));
         }
         if(url.pathname==='/api/console'&&req.method==='GET')return json(res,200,{logs:host.logs,botRunning:engine.botRunning()});
+        if(url.pathname==='/api/android/workspace'&&req.method==='GET'){
+          return json(res,200,await android.status(url.searchParams.get('instance')));
+        }
+        const apk=url.pathname.match(/^\/api\/android\/instances\/([^/]+)\/(screen|video|start|stop|cancel)$/);
+        if(apk){
+          const id=decodeURIComponent(apk[1]), action=apk[2];
+          if(req.method==='POST'&&['start','stop','cancel'].includes(action))return json(res,202,android.action(id,action));
+          if(req.method==='GET'&&action==='video')return await video.stream(android.media(id),req,res);
+          if(req.method==='GET'&&action==='screen'){
+            const image=await engine.captureMobileAdbScreen(engine.mobileConfig(),android.media(id));
+            res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'no-store'});
+            return res.end(image);
+          }
+        }
         if(url.pathname==='/api/android/devices'&&req.method==='GET')return json(res,200,{devices:await host.handlers.get('android:devices')()});
         if(url.pathname==='/api/android/start'&&req.method==='POST'){const data=await body(req);return json(res,200,await host.handlers.get('android:autostart')(null,data.settings||engine.configFromEnv(),data.id));}
         if(url.pathname==='/api/android/cancel'&&req.method==='POST'){const data=await body(req);return json(res,200,await host.handlers.get('android:autostart-cancel')(null,data.device));}

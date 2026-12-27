@@ -5,6 +5,7 @@ param(
   [string]$ProcessName = "AutoClash-1.5.3",
   [string]$WindowTitle = "AutoClash Pro",
   [string]$ExePath = "",
+  [int]$TargetProcessId = 0,
   [int]$StatsX = 78,
   [int]$StatsY = 399,
   [int]$ControlButtonBottomOffset = 32,
@@ -84,7 +85,7 @@ function Get-TargetWindow {
   $candidates = if ($hasExePath) { Get-AutoClashProcesses $ExePath } else { Get-Process }
   $matches = $candidates |
     Where-Object {
-      if ($_.MainWindowHandle -eq 0) {
+      if ($_.MainWindowHandle -eq 0 -or ($TargetProcessId -gt 0 -and $_.Id -ne $TargetProcessId)) {
         return $false
       }
 

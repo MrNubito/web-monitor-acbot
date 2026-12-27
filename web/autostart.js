@@ -12,14 +12,15 @@ export function mountAutostart({root, get, post, signedIn}) {
   let inventoryKey = '', queueKey = '';
   const locked = () => sending || ['running', 'cancelling'].includes(queue?.state);
   const stateLabels = {
-    queued: 'Queued', opening: 'Opening', starting: 'Starting', waiting: 'Verifying',
+    queued: 'Queued', opening: 'Opening', updating: 'Updating', starting: 'Starting', waiting: 'Verifying',
     confirmed: 'Confirmed', failed: 'Failed', cancelled: 'Cancelled', skipped: 'Not started',
   };
   const summaries = {
     running: 'Starting one instance at a time.',
     cancelling: 'Cancelling the queue. A start already sent may still finish.',
     cancelled: 'Queue cancelled.',
-    failed: 'Queue stopped. Check the instance that failed before starting the remaining ones.',
+    failed: 'Startup attempts failed.',
+    partial: 'Queue finished with errors.',
     completed: 'All selected instances confirmed.',
   };
 
@@ -66,11 +67,13 @@ export function mountAutostart({root, get, post, signedIn}) {
     }));
     progress.hidden = !queue;
     const confirmed = queue?.instances.filter(item => item.state === 'confirmed').length || 0;
+    const failed = queue?.instances.filter(item => item.state === 'failed').length || 0;
     progress.max = queue?.instances.length || 1;
     progress.value = confirmed;
     summary.textContent = queue
-      ? summaries[queue.state] + ' ' + confirmed + ' of ' + queue.instances.length + ' confirmed.'
-      : 'Each instance must confirm startup in its log before the next one opens.';
+      ? summaries[queue.state] + ' ' + confirmed + ' of ' + queue.instances.length + ' confirmed.' +
+        (failed ? ' ' + failed + ' failed.' : '')
+      : 'Instances start one at a time. Each result appears here before the next attempt.';
   }
 
   const loader = createAccountRefresh({

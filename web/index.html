@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><link rel="icon" type="image/png" href="assets/acbot-logo.png"><meta name="theme-color" content="#0b1017"><title>ACBot · Web Monitor</title><link rel="stylesheet" href="styles.css?v=4"><link rel="stylesheet" href="gaming.css?v=18"><link rel="stylesheet" href="mobile.css?v=1"><link rel="stylesheet" href="diagnostics.css?v=1"><link rel="stylesheet" href="autostart.css?v=1"><link rel="stylesheet" href="account-upgrades.css?v=12"><script defer src="vendor/jmuxer.min.js"></script><script type="module" src="app.js?v=39"></script></head>
-<body>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><link rel="icon" type="image/png" href="assets/acbot-logo.png"><meta name="theme-color" content="#0b1017"><title>ACBot · Web Monitor</title><link rel="stylesheet" href="styles.css?v=4"><link rel="stylesheet" href="gaming.css?v=18"><link rel="stylesheet" href="mobile.css?v=1"><link rel="stylesheet" href="diagnostics.css?v=1"><link rel="stylesheet" href="autostart.css?v=2"><link rel="stylesheet" href="account-upgrades.css?v=12"><link rel="stylesheet" href="christmas.css?v=1"><link rel="stylesheet" href="android-apk.css?v=1"><script defer src="vendor/jmuxer.min.js"></script><script type="module" src="app.js?v=42"></script></head>
+<body class="christmas">
 <aside class="sidebar"><img class="sidebar-character" src="assets/acbot-barbarian.webp" alt="">
 <a class="brand" href="#overview"><span class="brand-mark">A<span></span></span><span>ACBot<small>WEB MONITOR</small></span></a>
 <div class="workspace-label"><span class="workspace-avatar">N</span><div>My workspace<small>Personal workspace</small></div><span data-icon="chevron"></span></div>
@@ -13,17 +13,18 @@
 <button data-page="profiles"><span data-icon="layers"></span><span>Profiles</span></button>
 <button data-page="instances"><span data-icon="monitor"></span><span>Instances</span></button>
 <button data-page="autostart"><span data-icon="play"></span><span>AutoStart</span></button>
+<button data-page="android"><span data-icon="monitor"></span><span>Android APK</span></button>
 <button data-page="updates"><span data-icon="download"></span><span>Updates</span><span id="updateCount" hidden>●</span></button><button data-page="settings"><span data-icon="settings"></span><span>Settings</span></button>
 <button id="mobileMore" class="mobile-more" type="button" aria-haspopup="dialog" aria-controls="mobileMenu"><span class="more-symbol" aria-hidden="true">•••</span><span>More</span></button></nav>
 <div class="sidebar-note"><span data-icon="shield"></span><strong>Your setup. Your control.</strong><p>A private connection to the bots running on your PC.</p><button class="text-button" data-go="settings">Workspace settings <span data-icon="arrow"></span></button></div>
 <div class="sidebar-bottom"><span class="agent-symbol" data-icon="server"></span><span class="status-dot" id="sideDot"></span><div id="agentState">Agent disconnected<small>Connect your PC to get started</small></div></div>
-<div class="sidebar-version"><span>WEB MONITOR</span><span>v0.3.5</span></div>
+<div class="sidebar-version"><span>WEB MONITOR</span><span>v0.3.6</span></div>
 </aside>
 <div class="workspace">
 <header class="topbar"><div class="breadcrumbs"><span data-icon="grid"></span> Workspace <span class="crumb-divider">/</span><strong id="pageName">Overview</strong></div><div class="header-actions"><span class="local-clock" id="localClock"></span><span class="badge" id="connectionBadge">Offline</span><button class="connection-button" id="connectionButton">Connect agent</button><button class="user-avatar" id="userMenu" aria-label="Connection settings" title="Connection settings">A</button></div></header>
 <main>
 <section class="page active" id="overviewPage">
-<div class="heading overview-hero"><div class="hero-copy"><p class="eyebrow">YOUR AUTOMATION, IN VIEW</p><h1>Overview<span class="accent">.</span></h1><p class="muted">A clear view of your villages and the bots behind them.</p></div><div class="banner-brand" aria-hidden="true"><img src="assets/acbot-logo.png" alt=""><div>ACBot<small>WEB MONITOR</small></div></div><div class="heading-controls"><label class="instance-picker"><span>ACTIVE INSTANCE</span><select id="instanceSelect" aria-label="ACBot instance"><option value="">Select an instance</option></select></label><button class="icon-button" id="refresh" aria-label="Refresh dashboard" title="Refresh dashboard"><span data-icon="refresh"></span></button></div></div>
+<div class="heading overview-hero"><div class="christmas-lights" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div class="christmas-snow" aria-hidden="true"></div><div class="hero-copy"><p class="eyebrow">CHRISTMAS IN THE VILLAGE</p><h1>Overview<span class="accent">.</span></h1><p class="muted">A clear view of your villages and the bots behind them.</p></div><div class="banner-brand" aria-hidden="true"><img src="assets/acbot-logo.png" alt=""><div>ACBot<small>WEB MONITOR</small></div></div><div class="heading-controls"><label class="instance-picker"><span>ACTIVE INSTANCE</span><select id="instanceSelect" aria-label="ACBot instance"><option value="">Select an instance</option></select></label><button class="icon-button" id="refresh" aria-label="Refresh dashboard" title="Refresh dashboard"><span data-icon="refresh"></span></button></div></div>
 <div class="fleet-section"><div class="section-label">YOUR INSTANCES <span id="fleetCount">NO INSTANCES CONNECTED</span></div><div id="instanceFleet" class="instance-fleet"><div class="fleet-empty">Connect your PC agent to load your instances.</div></div></div>
 <section class="panel summary-strip"><div class="monitor-indicator"><span class="status-dot" id="botDot"></span><span id="botState">Monitor offline</span><small id="lastUpdated">Connect your PC agent to begin</small></div><div class="strip-actions"><button class="primary" id="startMonitor"><span data-icon="play"></span> Start Discord monitor</button><button class="danger" id="stopMonitor"><span data-icon="stop"></span> Stop</button></div></section>
 <section class="performance-section"><div class="section-top"><div><h2>Village Performance</h2><span class="section-caption">The numbers behind your progress</span></div><div class="segmented"><button data-period="session" class="active">Session</button><button data-period="daily">Daily</button></div></div><div class="metrics" id="metrics"></div><div id="statisticsDetails"></div><div class="performance-foot"><span data-icon="clock"></span><span class="data-note" id="statsSource">Statistics are read directly from ACBot.</span></div></section>
@@ -93,6 +94,71 @@
     </section>
   </div>
 </section>
+<section class="page" id="androidPage">
+  <div class="heading apk-heading">
+    <div><h1>Android APK<span class="accent">.</span></h1><p class="muted">Monitor and control ACBot on Android.</p></div>
+    <div class="apk-select">
+      <label for="apkInstance">APK instance</label>
+      <select id="apkInstance" disabled><option value="">No APK instances configured</option></select>
+      <button id="apkRefresh" type="button" disabled><span data-icon="refresh"></span> Refresh</button>
+    </div>
+  </div>
+  <div class="notice apk-notice">
+    <p id="apkNotice" role="status">Connect your PC agent to view Android APK instances.</p>
+    <button class="quiet" type="button" data-go="settings" data-config-section="androidApkConfig">APK settings</button>
+  </div>
+  <div id="apkContent" hidden>
+    <section class="panel apk-runtime" aria-labelledby="apkRunTitle">
+      <div class="panel-header">
+        <div class="panel-title"><span class="panel-icon" data-icon="monitor"></span><div><h2 id="apkRunTitle">Bot status</h2><p id="apkPackage"></p></div></div>
+        <span class="badge apk-state" id="apkState" role="status">Waiting for app activity</span>
+      </div>
+      <div class="apk-controls">
+        <button class="primary" id="apkStart" type="button" disabled><span data-icon="play"></span> Start bot</button>
+        <button class="danger" id="apkStop" type="button" disabled><span data-icon="stop"></span> Close APK</button>
+        <button class="quiet" id="apkCancel" type="button" hidden>Cancel startup</button>
+      </div>
+      <p class="apk-job" id="apkJob" role="status" hidden></p>
+    </section>
+    <section class="apk-observed" aria-labelledby="apkCounts">
+      <h2 id="apkCounts">Observed activity</h2>
+      <dl>
+        <div><dt>Completed attacks</dt><dd id="apkAttacks">—</dd></div>
+        <div><dt>Donations</dt><dd id="apkDonations">—</dd></div>
+        <div><dt>Last battle stars</dt><dd id="apkStars">—</dd></div>
+        <div><dt>Last app activity</dt><dd id="apkActivity">—</dd></div>
+      </dl>
+    </section>
+    <div class="diagnostic-grid apk-media-grid">
+      <section class="panel diagnostic-screen" aria-labelledby="apkScreenTitle">
+        <div class="panel-header">
+          <div class="panel-title"><span class="panel-icon" data-icon="monitor"></span><h2 id="apkScreenTitle">Emulator screen</h2></div>
+          <div class="apk-screen-buttons">
+            <button id="apkShot" type="button" disabled>Screenshot</button>
+            <button class="primary" id="apkLive" type="button" disabled>Live view</button>
+          </div>
+        </div>
+        <div class="diagnostic-stage">
+          <div id="apkPlaceholder">Capture a screenshot or start live video.</div>
+          <img id="apkPreview" alt="Android emulator screenshot" hidden>
+          <video id="apkVideo" autoplay muted playsinline disablepictureinpicture hidden aria-label="Live Android emulator video"></video>
+        </div>
+        <div class="panel-foot diagnostic-video-foot">
+          <span id="apkMediaStatus" role="status">Choose an APK instance</span>
+          <select id="apkQuality" aria-label="Android live video quality">
+            <option value="high">High quality</option><option value="normal" selected>Balanced</option><option value="low">Low bandwidth</option>
+          </select>
+        </div>
+      </section>
+      <section class="terminal diagnostic-terminal" aria-labelledby="apkLogTitle">
+        <div class="terminal-head"><h2 id="apkLogTitle"><span data-icon="logs"></span> APK activity log</h2><span id="apkLogCount">0 lines</span></div>
+        <div class="apk-search"><input type="search" id="apkLogFilter" placeholder="Search this log…" aria-label="Search Android APK logs"></div>
+        <pre id="apkLogs" tabindex="0" aria-label="Recent Android APK log messages">Waiting for activity from the APK.</pre>
+        <div class="terminal-foot">Last checked <span id="apkChecked">—</span></div>
+      </section>
+    </div>
+  </div>
+</section>
 <section class="page" id="autostartPage">
   <div class="heading"><div><h1>AutoStart<span class="accent">.</span></h1><p class="muted">Start ACBot instances one at a time, in the order shown.</p></div></div>
   <div class="autostart-layout">
@@ -111,7 +177,7 @@
         <h2 id="autostartQueueTitle">Startup queue</h2>
         <button type="button" id="autostartCancel" class="quiet" hidden>Cancel queue</button>
       </div>
-      <p id="autostartSummary" class="muted" role="status">Each instance must confirm startup in its log before the next one opens.</p>
+      <p id="autostartSummary" class="muted" role="status">Instances start one at a time. Each result appears here before the next attempt.</p>
       <progress id="autostartProgress" value="0" max="1" aria-label="Confirmed instances" hidden></progress>
       <ol id="autostartQueue" class="autostart-queue"></ol>
     </section>
@@ -158,9 +224,9 @@
   </dialog>
 </section>
 <section class="page" id="updatesPage"><div class="heading"><div><p class="eyebrow">KEEP YOUR MONITOR CURRENT</p><h1>Updates<span class="accent">.</span></h1><p class="muted">New features from the official GitHub Releases.</p></div></div><div id="updatesContent"><div class="empty">Sign in to check updates.</div></div></section><section class="page" id="settingsPage"><div class="heading"><div><p class="eyebrow"><span></span> SET UP FOR THE WAY YOU PLAY</p><h1>Workspace settings<span class="accent">.</span></h1><p class="muted">Connect your services and make every instance feel like yours.</p></div><span class="badge">Web workspace</span></div><div class="notice"><span data-icon="shield"></span><p>Save your workspace settings, then use Apply & restart monitor to activate changes. Closing this page keeps the PC agent running.</p></div><iframe id="settingsFrame" title="ACBot agent settings"></iframe></section>
-</main><footer><span><span class="footer-brand">ACBot</span> Web Monitor <b>v0.3.5</b></span><span>Made by Nubito · Your villages. Always within reach.</span></footer></div>
+</main><footer><span><span class="footer-brand">ACBot</span> Web Monitor <b>v0.3.6</b></span><span>Made by Nubito · Your villages. Always within reach.</span></footer></div>
 <dialog id="connectDialog"><div class="login-layout"><aside class="login-story"><a class="brand"><span class="brand-mark">A</span><span>ACBot<small>WEB MONITOR</small></span></a><div class="login-story-content"><p class="eyebrow">YOUR ENTIRE SETUP. CONNECTED.</p><h2>Less switching.<br>More control<span>.</span></h2><p>Your villages, live activity and automation, all together in one workspace.</p><div class="login-graphic"><div class="login-orbit"></div><span data-icon="monitor"></span><div class="graphic-status"><i></i> YOUR PC · YOUR WORKSPACE</div></div></div><span class="login-private"><span data-icon="shield"></span> A private connection to your PC</span></aside><form id="connectForm"><div class="dialog-heading"><span class="login-step">LET’S GET YOU CONNECTED</span><button type="button" class="icon-button" id="closeConnect" aria-label="Close"><span data-icon="close"></span></button></div><h2>Welcome back.</h2><p class="muted">Connect to your PC to open your workspace.</p><label id="agentAddressLabel">PC agent address<input id="agentUrl" placeholder="http://127.0.0.1:17942" required autocomplete="url"></label><button type="button" class="quiet" id="changeAgent">Connection settings</button><label>Access password<input type="password" id="agentPassword" autocomplete="current-password" placeholder="Enter your password" required></label><p class="error" id="loginError" role="alert"></p><button class="primary" type="submit">Open workspace <span data-icon="arrow"></span></button><button class="quiet" type="button" id="changePassword">Change password</button><button class="quiet" type="button" id="disconnect">Disconnect current session</button><small>First connection? Run <code>npm run setup</code> in the web project folder on your PC.</small></form></div></dialog><dialog id="passwordDialog"><form id="passwordForm" class="password-form"><div class="dialog-heading"><h2>Choose your password</h2><button class="icon-button" id="closePassword" type="button" aria-label="Close">×</button></div><p class="muted">Use a memorable phrase with at least 12 characters. Other sessions will be signed out.</p><label>Current password<input id="currentPassword" type="password" autocomplete="current-password" required></label><label>New password<input id="newPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label><label>Confirm new password<input id="confirmPassword" type="password" autocomplete="new-password" required></label><p id="passwordError" class="error" role="alert"></p><button class="primary" type="submit">Save password</button></form></dialog><div id="toast" role="status" hidden></div>
 <dialog id="updateNoticeDialog" class="update-notice" aria-labelledby="updateNoticeTitle" aria-describedby="updateNoticeVersion"><div class="update-notice-mark" aria-hidden="true">↥</div><p class="eyebrow">A BETTER MONITOR IS READY</p><h2 id="updateNoticeTitle">New update available</h2><p id="updateNoticeVersion" class="update-notice-version"></p><p id="updateNoticeInstalled" class="muted"></p><pre id="updateNoticeNotes"></pre><p class="update-notice-note">Your settings and statistics are preserved. You choose when to install.</p><div class="update-notice-actions"><button id="updateNoticeLater" type="button">Remind me tomorrow</button><button id="updateNoticeOpen" type="button" class="primary">View update</button></div></dialog>
-<dialog id="mobileMenu" class="mobile-menu" aria-labelledby="mobileMenuTitle"><div class="mobile-menu-heading"><div><p class="eyebrow">YOUR WORKSPACE</p><h2 id="mobileMenuTitle">More pages</h2></div><button id="closeMobileMenu" type="button" aria-label="Close menu">×</button></div><nav aria-label="More pages"><button data-go="logs"><span data-icon="logs"></span><span>Live logs<small>Follow recent activity</small></span><span aria-hidden="true">›</span></button><button data-go="diagnostics"><span data-icon="search"></span><span>Diagnostics<small>Watch the emulator and its log</small></span><span aria-hidden="true">›</span></button><button data-go="autostart"><span data-icon="play"></span><span>AutoStart<small>Start instances one at a time</small></span><span aria-hidden="true">›</span></button><button data-go="upgrades"><span data-icon="hammer"></span><span>Upgrades<small>View upgrades by account</small></span><span aria-hidden="true">›</span></button><button data-go="profiles"><span data-icon="layers"></span><span>Profiles<small>Manage village settings</small></span><span aria-hidden="true">›</span></button><button data-go="updates"><span data-icon="download"></span><span>Updates<small>Keep your monitor current</small></span><span aria-hidden="true">›</span></button><button data-go="settings"><span data-icon="settings"></span><span>Settings<small>Connections and recovery</small></span><span aria-hidden="true">›</span></button></nav></dialog>
+<dialog id="mobileMenu" class="mobile-menu" aria-labelledby="mobileMenuTitle"><div class="mobile-menu-heading"><div><p class="eyebrow">YOUR WORKSPACE</p><h2 id="mobileMenuTitle">More pages</h2></div><button id="closeMobileMenu" type="button" aria-label="Close menu">×</button></div><nav aria-label="More pages"><button data-go="logs"><span data-icon="logs"></span><span>Live logs<small>Follow recent activity</small></span><span aria-hidden="true">›</span></button><button data-go="diagnostics"><span data-icon="search"></span><span>Diagnostics<small>Watch the emulator and its log</small></span><span aria-hidden="true">›</span></button><button data-go="autostart"><span data-icon="play"></span><span>AutoStart<small>Start instances one at a time</small></span><span aria-hidden="true">›</span></button><button data-go="android"><span data-icon="monitor"></span><span>Android APK<small>Emulator and bot controls</small></span><span aria-hidden="true">›</span></button><button data-go="upgrades"><span data-icon="hammer"></span><span>Upgrades<small>View upgrades by account</small></span><span aria-hidden="true">›</span></button><button data-go="profiles"><span data-icon="layers"></span><span>Profiles<small>Manage village settings</small></span><span aria-hidden="true">›</span></button><button data-go="updates"><span data-icon="download"></span><span>Updates<small>Keep your monitor current</small></span><span aria-hidden="true">›</span></button><button data-go="settings"><span data-icon="settings"></span><span>Settings<small>Connections and recovery</small></span><span aria-hidden="true">›</span></button></nav></dialog>
 <dialog id="instanceEditDialog" class="instance-editor" aria-labelledby="instanceEditTitle"><form id="instanceEditForm"><div class="instance-editor-heading"><div><p class="eyebrow">INSTANCE SETTINGS</p><h2 id="instanceEditTitle">Edit instance</h2><p class="muted" id="instanceEditId"></p></div><button id="closeInstanceEdit" type="button" aria-label="Close instance editor">×</button></div><fieldset><label>Display name<input name="label" maxlength="80" required autocomplete="off"></label><label>ACBot folder or executable<input name="exePath" required autocomplete="off" spellcheck="false" placeholder="C:\ACBot"></label><p class="instance-editor-hint">Use the full path on the PC running ACBot.</p><label>ADB device<input name="device" autocomplete="off" spellcheck="false" placeholder="127.0.0.1:5555 or emulator-5554"></label><div class="instance-editor-grid"><label>ACBot version<select name="version"><option value="pro">Pro</option><option value="basic">Basic</option></select></label><label>Emulator<select name="emulator"><option value="auto">Auto detect</option><option value="ldplayer">LDPlayer</option><option value="mumu">MuMu Player</option><option value="memu">MEmu</option><option value="bluestacks">BlueStacks</option></select></label></div><label>Emulator index (optional)<input name="emulatorIndex" inputmode="numeric" pattern="[0-9]{0,4}" autocomplete="off" placeholder="Leave blank for auto detection"></label><label class="instance-editor-toggle"><input name="active" type="checkbox"> Include in automatic ACBot startup and recovery</label></fieldset><p class="error" id="instanceEditError" role="alert"></p><p class="instance-editor-hint">Changes are saved to this PC. An active Discord monitor needs a restart to use them.</p><div class="instance-editor-actions"><button id="cancelInstanceEdit" type="button">Cancel</button><button id="saveInstanceEdit" class="primary" type="submit">Save instance</button></div></form></dialog>
 </body></html>
