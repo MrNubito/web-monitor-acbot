@@ -1,15 +1,7 @@
-name: Build portable release
+name: Publish ACBot Web Monitor 0.3.6
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Version tag matching package.json
-        required: true
-        type: string
-      publish:
-        description: Publish the tested ZIP and checksum to GitHub Releases
-        default: false
-        type: boolean
+  push:
+    branches: [publish/v0.3.6]
 permissions:
   contents: write
 jobs:
@@ -17,11 +9,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
-      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_TAG: v0.3.6
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: refs/tags/v0.3.6
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '26.13.0'
@@ -50,11 +43,27 @@ jobs:
             releases/*.zip
             releases/*.zip.sha256
       - name: Publish GitHub Release
-        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $files = @(Get-ChildItem releases -File | Where-Object { $_.Name -match '\.zip(\.sha256)?$' } | ForEach-Object { $_.FullName })
-          $arguments = @('release','create',$env:RELEASE_TAG,'--target',"$env:GITHUB_SHA",'--title',"ACBot Web Monitor $env:RELEASE_TAG",'--generate-notes')
-          if ($env:RELEASE_TAG.Contains('-')) { $arguments += '--prerelease' }
-          & gh @arguments @files
+          $notes = @(
+            '## Android APK'
+            ''
+            '- The dedicated Android APK tab shows recent logs and observed battle activity, captures screenshots and streams the emulator, and lets you start or close ACBot.'
+            '- AutoStart recognises the floating controls in MuMu and waits for required ACBot updates.'
+            ''
+            '## Desktop AutoStart'
+            ''
+            '- AutoStart waits for the updated ACBot window before pressing Start. A failed instance is recorded and the remaining instances are attempted in sequence.'
+            ''
+            '## Christmas theme'
+            ''
+            '- The dashboard includes a snowy village, festive lights and a reduced-motion mode.'
+            ''
+            'Use **Updates → Check releases** from your current installation, or download the Windows x64 ZIP below.'
+          )
+          $notesFile = Join-Path $env:RUNNER_TEMP 'acbot-release-0.3.6.md'
+          $notes | Set-Content -LiteralPath $notesFile -Encoding utf8
+          & gh release create $env:RELEASE_TAG --verify-tag --latest --title 'ACBot Web Monitor 0.3.6' --notes-file $notesFile @files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
